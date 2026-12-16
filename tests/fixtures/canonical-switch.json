@@ -1,0 +1,8 @@
+{
+  "providers": {
+    "light": {"type": "ollama", "endpoint": "http://127.0.0.1:1", "model": "fixture-light:1", "weight": "light", "context": 4096},
+    "heavy_a": {"type": "ollama", "endpoint": "http://127.0.0.1:1", "model": "fixture-a:1", "weight": "heavy", "context": 8192},
+    "heavy_b": {"type": "ollama", "endpoint": "http://127.0.0.1:1", "model": "fixture-b:1", "weight": "heavy", "context": 16384}
+  },
+  "roles": {"coordinator": "light", "architect": "heavy_b", "developer": "heavy_a", "qa": "light", "docs": "light"}
+}
