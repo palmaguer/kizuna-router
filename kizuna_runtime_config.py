@@ -1,0 +1,77 @@
+"""Convert canonical settings into Controller inputs without contacting Ollama.
+
+load_runtime_config(path) returns (loopback_origin, models, role_to_profile).
+Only loopback HTTP origins are currently usable by the gateway and controller.
+"""
+import ipaddress
+import json
+from urllib.parse import urlsplit
+
+from agentctl import Model, read_text
+
+ROLES = frozenset(('coordinator', 'architect', 'developer', 'qa', 'docs'))
+
+
+def _unique_pairs(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError('duplicate configuration key: ' + key)
+        result[key] = value
+    return result
+
+
+def _origin(endpoint):
+    if not isinstance(endpoint, str) or not endpoint or endpoint != endpoint.strip():
+        raise ValueError('invalid Ollama endpoint')
+    parts = urlsplit(endpoint)
+    port = parts.port
+    if (parts.scheme != 'http' or not parts.hostname or parts.username is not None
+            or parts.password is not None or parts.path not in ('', '/')
+            or parts.query or parts.fragment or port == 0):
+        raise ValueError('Ollama requires a loopback HTTP origin')
+    host = '127.0.0.1' if parts.hostname == 'localhost' else parts.hostname
+    try:
+        if not ipaddress.ip_address(host).is_loopback:
+            raise ValueError('remote Ollama is not supported by this runtime')
+    except ValueError as exc:
+        raise ValueError('Ollama requires a numeric loopback or localhost') from exc
+    authority = '[' + host + ']' if ':' in host else host
+    return 'http://' + authority + ((':' + str(port)) if port is not None else '')
+
+
+def load_runtime_config(path):
+    data = json.loads(read_text(path), object_pairs_hook=_unique_pairs,
+                      parse_constant=lambda _: (_ for _ in ()).throw(ValueError('invalid JSON number')))
+    if not isinstance(data, dict) or set(data) != {'providers', 'roles'}:
+        raise ValueError('invalid configuration fields')
+    providers, roles = data['providers'], data['roles']
+    if not isinstance(providers, dict) or not providers or not isinstance(roles, dict) or set(roles) != ROLES:
+        raise ValueError('configuration must contain providers and exactly the five roles')
+    models, endpoints = {}, set()
+    for name, entry in providers.items():
+        if not isinstance(name, str) or not name or name != name.strip() or not isinstance(entry, dict):
+            raise ValueError('invalid profile')
+        if entry.get('type') != 'ollama':
+            raise ValueError('only Ollama providers are supported')
+        if set(entry) - {'type', 'endpoint', 'model', 'weight', 'context', 'verified', 'listed', 'remote_opt_in'}:
+            raise ValueError('unknown provider field')
+        for flag in ('verified', 'listed', 'remote_opt_in'):
+            if flag in entry and type(entry[flag]) is not bool:
+                raise ValueError('invalid provider flag')
+        endpoints.add(_origin(entry.get('endpoint')))
+        tag, lane, context = entry.get('model'), entry.get('weight'), entry.get('context')
+        if (not isinstance(tag, str) or not tag or tag != tag.strip() or any(c.isspace() or ord(c) < 32 for c in tag)
+                or tag.lower().endswith(('-cloud', ':cloud')) or tag.lower().split(':', 1)[0].endswith('-cloud')
+                or lane not in ('light', 'heavy') or type(context) is not int or context <= 0):
+            raise ValueError('invalid model, lane or explicit context')
+        models[name] = Model(tag, context, lane)
+    if len(endpoints) != 1 or len({m.tag for m in models.values()}) != len(models):
+        raise ValueError('models must have unique tags and one endpoint')
+    if sum(m.lane == 'light' for m in models.values()) != 1:
+        raise ValueError('exactly one light model is required')
+    if any(not isinstance(profile, str) or profile not in models for profile in roles.values()):
+        raise ValueError('role references an unknown profile')
+    if models[roles['coordinator']].lane != 'light':
+        raise ValueError('coordinator must use the light model')
+    return next(iter(endpoints)), models, dict(roles)

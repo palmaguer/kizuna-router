@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+base=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+if [ "${1:-}" = status ]; then
+    shift
+    exec "$base/agentctl" status "$@"
+fi
+exec "$base/agentctl" switch "$@"
