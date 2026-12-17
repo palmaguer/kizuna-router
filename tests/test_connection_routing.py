@@ -1,0 +1,153 @@
+import contextlib
+import http.client
+import json
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from unittest.mock import patch
+
+import kizuna_anthropic
+import kizuna_gateway
+import kizuna_responses
+from test_gateway_transition import Fake
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class StreamingFake(Fake):
+    def respond(self, value):
+        body = (json.dumps(value) + '\n').encode()
+        self.send_response(200)
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+class ConnectionRoutingTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.config = Path(directory.name) / 'runtime.json'
+        self.upstream = ThreadingHTTPServer(('127.0.0.1', 0), StreamingFake)
+        self.upstream.installed = {'light:1': 'l', 'worker:1': 'w', 'backup:1': 'b'}
+        self.upstream.loaded = {'light:1': 4096}
+        self.upstream.events = []
+        self.upstream.bad_change = self.upstream.block_change = False
+        self.upstream.entered, self.upstream.release = threading.Event(), threading.Event()
+        self.upstream.release.set()
+        self.serve(self.upstream)
+        self.endpoint = 'http://127.0.0.1:%d' % self.upstream.server_port
+
+    def serve(self, server):
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+
+    def cli(self, *args, input=None):
+        return subprocess.run([sys.executable, str(ROOT / 'kizuna'), *args,
+                               '--config', str(self.config)], input=input, text=True,
+                              capture_output=True, timeout=10)
+
+    def connect(self):
+        result = self.cli('connect', '--name', 'workstation', '--endpoint', self.endpoint,
+                          '--assign', 'coordinator=light:1', '--assign', 'architect=worker:1',
+                          '--assign', 'developer=worker:1', '--assign', 'qa=light:1',
+                          '--assign', 'docs=light:1', '--fallback', 'backup:1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def gateway(self):
+        captured = []
+        ready = threading.Event()
+
+        class Capture(kizuna_gateway.Gateway):
+            def serve_forever(self):
+                captured.append(self)
+                ready.set()
+                super().serve_forever()
+
+        with patch.object(kizuna_gateway, 'Gateway', Capture), patch.object(
+                kizuna_gateway, 'STATE', self.config.parent / 'state'):
+            worker = threading.Thread(target=kizuna_gateway.main, daemon=True,
+                                      args=(['--config-file', str(self.config), '--port', '0',
+                                             '--allow-unload'],))
+            worker.start()
+            self.assertTrue(ready.wait(3), 'gateway did not start')
+        server = captured[0]
+        self.addCleanup(worker.join, 5)
+        self.addCleanup(server.shutdown)
+        return server
+
+    def post(self, server, path, payload):
+        with contextlib.closing(http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=5)) as conn:
+            conn.request('POST', path, json.dumps(payload), {'Content-Type': 'application/json'})
+            response = conn.getresponse()
+            return response.status, response.getheader('X-Kizuna-Fallback-Model'), response.read()
+
+    def chat(self, gateway, model, stream=False):
+        return self.post(gateway, '/v1/chat/completions', {
+            'model': model, 'messages': [{'role': 'user', 'content': 'hello'}], 'stream': stream})
+
+    def test_interactive_setup_and_refresh_report_missing_roles(self):
+        result = self.cli('connect', '--interactive', input=(
+            'workstation\n' + self.endpoint + '\nlight:1\nworker:1\nworker:1\nlight:1\nlight:1\nbackup:1\n'))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        original = self.config.read_bytes()
+        del self.upstream.installed['worker:1']
+        result = self.cli('refresh')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report['connection'], 'workstation')
+        self.assertEqual(report['roles']['developer']['effective'], 'backup:1')
+        self.assertEqual(report['roles']['architect']['available'], False)
+        self.assertIn('unavailable', result.stderr)
+        self.assertEqual(self.config.read_bytes(), original)
+
+    def test_gateway_uses_configured_fallback_and_stops_if_both_disappear(self):
+        self.connect()
+        gateway = self.gateway()
+        del self.upstream.installed['worker:1']
+        status, fallback, body = self.chat(gateway, 'worker:1', stream=True)
+        self.assertEqual((status, fallback), (200, 'backup:1'), body)
+        self.assertIn(('chat', 'backup:1'), self.upstream.events)
+        del self.upstream.installed['backup:1']
+        self.upstream.loaded.pop('backup:1')
+        self.upstream.events.clear()
+        status, _, body = self.chat(gateway, 'worker:1')
+        self.assertEqual(status, 424, body)
+        self.assertFalse(any(event[0] == 'chat' for event in self.upstream.events))
+
+    def test_missing_coordinator_can_use_fallback_without_loading_missing_model(self):
+        self.connect()
+        gateway = self.gateway()
+        del self.upstream.installed['light:1']
+        self.upstream.loaded.clear()
+        status, fallback, body = self.chat(gateway, 'light:1')
+        self.assertEqual((status, fallback), (200, 'backup:1'), body)
+        self.assertEqual(self.upstream.loaded, {'backup:1': 4096})
+
+    def test_bridges_report_unavailable_models_and_recover_after_inventory_changes(self):
+        self.connect()
+        gateway = self.gateway()
+        endpoint = 'http://127.0.0.1:%d/v1' % gateway.server_port
+        messages = [{'role': 'user', 'content': 'hello'}]
+        cases = [
+            (kizuna_responses.Server, '/v1/responses', {'input': messages}),
+            (kizuna_anthropic.Server, '/v1/messages', {'messages': messages, 'max_tokens': 10}),
+        ]
+        del self.upstream.installed['worker:1']
+        for server_type, path, fields in cases:
+            with self.subTest(path=path):
+                bridge = server_type(('127.0.0.1', 0), endpoint)
+                self.serve(bridge)
+                request = dict(fields, model='worker:1', stream=True)
+                self.upstream.installed.pop('backup:1', None)
+                self.upstream.loaded.pop('backup:1', None)
+                status, _, body = self.post(bridge, path, request)
+                self.assertEqual(status, 424, body)
+                self.upstream.installed['backup:1'] = 'b'
+                status, fallback, body = self.post(bridge, path, request)
+                self.assertEqual((status, fallback), (200, 'backup:1'), body)

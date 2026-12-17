@@ -22,6 +22,8 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
+from kizuna_gateway import FALLBACK_HEADER
+
 MAX_BODY = 2 * 1024 * 1024
 DEADLINE = 120
 
@@ -272,6 +274,10 @@ class GatewayHTTP503(ValueError):
     pass
 
 
+class GatewayModelsUnavailable(ValueError):
+    pass
+
+
 class GatewayHTTPError(ValueError):
     pass
 
@@ -291,6 +297,8 @@ def gateway_reply(address, request):
         connection.request('POST', '/v1/chat/completions', json.dumps(request).encode(),
                            {'Content-Type': 'application/json', 'Connection': 'close'})
         response = connection.getresponse()
+        if response.status == 424:
+            raise GatewayModelsUnavailable()
         if 400 <= response.status < 500:
             raise GatewayHTTP4xx()
         if response.status == 503:
@@ -299,6 +307,10 @@ def gateway_reply(address, request):
             raise GatewayHTTPError()
         if response.getheader('Content-Type', '').split(';')[0] != 'text/event-stream':
             raise ValueError('gateway rejected request')
+        fallback = response.getheader(FALLBACK_HEADER)
+        if fallback is not None and (not fallback.isascii() or not fallback.isprintable()
+                                     or any(character.isspace() for character in fallback)):
+            raise ValueError('invalid fallback model header')
         total, content, calls, finish, done = 0, [], [], None, False
         while True:
             remaining = deadline - time.monotonic()
@@ -359,7 +371,7 @@ def gateway_reply(address, request):
                 raise GatewayIncomplete()
         if not done or finish is None or (finish == 'tool_calls') != bool(calls):
             raise GatewayIncomplete()
-        return ''.join(content), calls
+        return ''.join(content), calls, fallback
     finally:
         connection.close()
 
@@ -422,7 +434,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             stage = 'gateway_or_stream'
-            text, calls = gateway_reply(self.server.gateway, request)
+            text, calls, fallback = gateway_reply(self.server.gateway, request)
             stage = 'custom_call_validation'
             for call in calls:
                 if call['function']['name'] in custom_names:
@@ -430,6 +442,9 @@ class Handler(BaseHTTPRequestHandler):
                     if set(args) != {'input'} or not isinstance(args['input'], str):
                         raise ValueError('invalid custom call arguments')
                     validate_patch(args['input'])
+        except GatewayModelsUnavailable:
+            self.send_error(424, 'requested model and configured fallback are unavailable')
+            return
         except (ValueError, TypeError, KeyError, UnicodeError, RecursionError, OSError, http.client.HTTPException):
             # An interrupted stream cannot prove the backend stopped generating.
             self.server.uncertain = True
@@ -444,6 +459,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header('Content-Type', 'text/event-stream')
             self.send_header('Connection', 'close')
+            if fallback is not None:
+                self.send_header(FALLBACK_HEADER, fallback)
             self.end_headers()
             for event in events(request['model'], text, calls, namespaces, custom_names):
                 self.wfile.write(('event: ' + event['type'] + '\ndata: ' + json.dumps(event, ensure_ascii=False) + '\n\n').encode())

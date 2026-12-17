@@ -12,18 +12,10 @@ import stat
 import tempfile
 from pathlib import Path
 
+from kizuna_runtime_config import ROLE_ORDER, _origin, parse_runtime_config, valid_model_tag
 
 def _validate_snapshot(raw):
-    # Use the runtime's exact validator against the bytes already read, not a
-    # second, potentially different read of the live configuration.
-    import kizuna_runtime_config as runtime
-    original = runtime.read_text
-    try:
-        runtime.read_text = lambda _path: raw.decode('utf-8')
-        runtime.load_runtime_config(Path('.'))
-        return json.loads(raw.decode('utf-8'), object_pairs_hook=runtime._unique_pairs)
-    finally:
-        runtime.read_text = original
+    return parse_runtime_config(raw.decode('utf-8'))[0]
 
 
 def _snapshot(path):
@@ -74,8 +66,11 @@ def config_command(args):
     raw, info = _snapshot(args.config)
     data = _validate_snapshot(raw)
     if args.command == 'show':
-        print(json.dumps({'roles': data['roles'], 'profiles': {
-            name: entry['model'] for name, entry in data['providers'].items()}}, indent=2))
+        summary = {'roles': data['roles'], 'profiles': {
+            name: entry['model'] for name, entry in data['providers'].items()}}
+        if 'connection' in data:
+            summary['connection'] = data['connection']
+        print(json.dumps(summary, indent=2))
         return
     role, profile = args.role, args.profile
     if args.interactive:
@@ -132,16 +127,123 @@ def discover(provider, endpoint, allow_remote):
         data = json.loads(payload)
         key, field = ('models', 'name') if provider == 'ollama' else ('data', 'id')
         items = data[key]
-        if not isinstance(items, list) or any(not isinstance(i, dict) or not isinstance(i.get(field), str) for i in items):
+        if not isinstance(items, list) or any(not isinstance(item, dict) for item in items):
             raise ValueError('Unexpected model list; capabilities unknown')
-        return {'models': [i[field] for i in items], 'api_identity': 'unverified', 'capabilities': 'unknown'}
+        model_ids = [item.get('model', item.get(field)) if provider == 'ollama' else item.get(field)
+                     for item in items]
+        if any(not isinstance(model, str) or not model for model in model_ids):
+            raise ValueError('Unexpected model list; capabilities unknown')
+        return {'models': model_ids, 'api_identity': 'unverified', 'capabilities': 'unknown'}
     finally:
         conn.close()
+
+
+def write_new_config(path, config):
+    data = (json.dumps(config, indent=2) + '\n').encode('utf-8')
+    # Publish a complete file without replacing an existing profile.
+    directory = Path(path).absolute().parent
+    with tempfile.NamedTemporaryFile(prefix='.kizuna-config-', dir=directory) as stream:
+        stream.write(data)
+        stream.flush()
+        os.fsync(stream.fileno())
+        os.link(stream.name, path)
+
+
+def connect(args):
+    name, endpoint = args.name, args.endpoint
+    if args.interactive:
+        if args.assign or args.fallback:
+            raise ValueError('Use interactive prompts or --assign and --fallback')
+        name = name or input('Connection name: ').strip()
+        endpoint = endpoint or input('Ollama endpoint URL: ').strip()
+    if not name or not name.strip() or not endpoint:
+        raise ValueError('Provide a connection name and endpoint')
+    endpoint = _origin(endpoint)
+    available = sorted(set(discover('ollama', endpoint, False)['models']))
+    available = [tag for tag in available if valid_model_tag(tag)]
+    if not available:
+        raise ValueError('No eligible local models were discovered')
+    if args.interactive:
+        for number, model in enumerate(available, 1):
+            print('%d. %s' % (number, model))
+
+        def choose(label):
+            while True:
+                selection = input(label + ' (number or model ID): ').strip()
+                if selection in available:
+                    return selection
+                if selection.isascii() and selection.isdecimal() and len(selection) <= len(str(len(available))):
+                    index = int(selection)
+                    if 1 <= index <= len(available):
+                        return available[index - 1]
+                print('Choose a listed model.', file=sys.stderr)
+
+        roles = {role: choose(role) for role in ROLE_ORDER}
+        fallback = choose('General fallback')
+    else:
+        roles = {}
+        for assignment in args.assign:
+            role, separator, model = assignment.partition('=')
+            if not separator or role not in ROLE_ORDER or role in roles:
+                raise ValueError('Use one --assign ROLE=MODEL per role')
+            roles[role] = model
+        if set(roles) != set(ROLE_ORDER) or not args.fallback:
+            raise ValueError('Provide all five role assignments and --fallback')
+        fallback = args.fallback
+    selected = set(roles.values()) | {fallback}
+    if selected - set(available):
+        raise ValueError('Selected models were not listed: ' + ', '.join(sorted(selected - set(available))))
+    providers = {tag: {'type': 'ollama', 'endpoint': endpoint, 'model': tag,
+                       'weight': 'light' if tag == roles['coordinator'] else 'heavy',
+                       'context': args.context, 'listed': True}
+                 for tag in sorted(selected)}
+    config = {'connection': {'name': name.strip(), 'fallback': fallback},
+              'providers': providers, 'roles': roles}
+    _validate_snapshot(json.dumps(config).encode('utf-8'))
+    if not args.dry_run:
+        write_new_config(args.config, config)
+    print(json.dumps(config, indent=2))
+
+
+def refresh(path):
+    raw, _ = _snapshot(path)
+    data, (endpoint, models, roles) = parse_runtime_config(raw.decode('utf-8'))
+    connection = data.get('connection')
+    if connection is None:
+        raise ValueError('Refresh requires a named connection created by kizuna connect')
+    available = set(discover('ollama', endpoint, False)['models'])
+    fallback = models[connection['fallback']].tag
+    fallback_available = fallback in available
+    assignments = {}
+    for role, profile in roles.items():
+        tag = models[profile].tag
+        present = tag in available
+        effective = tag if present else fallback if fallback_available else None
+        assignments[role] = {'model': tag, 'available': present, 'effective': effective}
+        if not present:
+            outcome = 'will use fallback %r' % fallback if fallback_available else 'request will stop'
+            print('%s: %r is unavailable; %s' % (role, tag, outcome), file=sys.stderr)
+    if not fallback_available:
+        print('General fallback %r is unavailable' % fallback, file=sys.stderr)
+    print(json.dumps({'connection': connection['name'], 'endpoint': endpoint,
+                      'models': sorted(available), 'roles': assignments,
+                      'fallback': {'model': fallback, 'available': fallback_available}}, indent=2))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
+    connection = commands.add_parser('connect', help='Create a named local Ollama connection')
+    connection.add_argument('--config', required=True)
+    connection.add_argument('--name')
+    connection.add_argument('--endpoint')
+    connection.add_argument('--interactive', action='store_true')
+    connection.add_argument('--assign', action='append', default=[], metavar='ROLE=MODEL')
+    connection.add_argument('--fallback')
+    connection.add_argument('--context', type=int, default=4096, help='Context per model (default: 4096)')
+    connection.add_argument('--dry-run', action='store_true')
+    refresh_command = commands.add_parser('refresh', help='Query the current inventory of a named connection')
+    refresh_command.add_argument('--config', required=True)
     setup = commands.add_parser('setup')
     setup.add_argument('--config', required=True)
     setup.add_argument('--provider', choices=['ollama', 'openai', 'anthropic'])
@@ -167,6 +269,15 @@ def main():
     assign.add_argument('--interactive', action='store_true')
     assign.add_argument('--dry-run', action='store_true')
     args = parser.parse_args()
+    if args.command in ('connect', 'refresh'):
+        try:
+            if args.command == 'connect':
+                connect(args)
+            else:
+                refresh(args.config)
+            return
+        except (ValueError, OSError, EOFError, KeyError, TypeError, http.client.HTTPException) as exc:
+            parser.exit(1, '%s failed: %s\n' % (args.command, exc))
     if args.command in ('show', 'set-role'):
         if args.command == 'set-role' and ((args.interactive and (args.role or args.profile)) or
                                             (not args.interactive and (not args.role or not args.profile))):

@@ -13,8 +13,9 @@ import uuid
 from http.server import BaseHTTPRequestHandler
 
 from kizuna_responses import (Server as BaseServer, endpoint, fields, gateway_reply, string, unique_json,
-                              GatewayHTTP4xx, GatewayHTTP503, GatewayHTTPError, GatewayModelMismatch, GatewayIncomplete)
-from kizuna_gateway import content_length, read_bounded
+                              GatewayHTTP4xx, GatewayHTTP503, GatewayHTTPError, GatewayModelMismatch,
+                              GatewayIncomplete, GatewayModelsUnavailable)
+from kizuna_gateway import FALLBACK_HEADER, content_length, read_bounded
 
 MAX_BODY = 1024 * 1024
 BETA_TOKENS = {'claude-code-20250219', 'interleaved-thinking-2025-05-14', 'effort-2025-11-24'}
@@ -202,9 +203,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(400, 'unsupported or invalid request')
             return
         try:
-            text, calls = gateway_reply(self.server.gateway, request)
+            text, calls, fallback = gateway_reply(self.server.gateway, request)
             if text and calls:
                 raise ValueError('ambiguous text and tool ordering')
+        except GatewayModelsUnavailable:
+            self.send_error(424, 'requested model and configured fallback are unavailable')
+            return
         except Exception as exc:
             self.server.uncertain = True
             stage = {GatewayHTTP4xx: 'http_4xx', GatewayHTTP503: 'http_503', GatewayHTTPError: 'gateway_error',
@@ -224,6 +228,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header('Warning', '299 kizuna "Caching disabled; usage counters are synthetic zeros, not token accounting"')
                 self.send_header('X-Kizuna-Compatibility', 'claude-code-no-cache; usage=unavailable')
             self.send_header('Connection', 'close')
+            if fallback is not None:
+                self.send_header(FALLBACK_HEADER, fallback)
             self.end_headers()
             for event in events(request['model'], text, calls):
                 self.wfile.write(('event: ' + event['type'] + '\ndata: ' + json.dumps(event, ensure_ascii=False) + '\n\n').encode())

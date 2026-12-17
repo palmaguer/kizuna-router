@@ -21,9 +21,9 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from agentctl import Controller, Failure, Ollama, STATE, load_config
-from kizuna_lease import LaneBusy, inference_lease
-from kizuna_runtime_config import load_runtime_config
+from agentctl import Controller, Failure, Ollama, STATE, load_config, read_text
+from kizuna_lease import LaneBusy, ModelsUnavailable, inference_lease
+from kizuna_runtime_config import parse_runtime_config
 
 MAX_BODY = 1024 * 1024
 MAX_REPLY = 16 * 1024 * 1024
@@ -31,6 +31,7 @@ BODY_SECONDS = 15
 UPSTREAM_SECONDS = 600
 QUEUE_SECONDS = 2.0
 MAX_WAITERS = 32
+FALLBACK_HEADER = 'X-Kizuna-Fallback-Model'
 
 
 class GatewayBusy(Failure):
@@ -314,21 +315,31 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass  # Never log task contents.
 
-    def send_json(self, status, obj):
+    def send_json(self, status, obj, fallback=None):
         data = json.dumps(obj, ensure_ascii=False).encode('utf-8')
         self.send_response(status)
         self.send_header('Content-Type', 'application/json')
         self.send_header('Content-Length', str(len(data)))
         self.send_header('Connection', 'close')
+        if fallback is not None:
+            self.send_header(FALLBACK_HEADER, urllib.parse.quote(fallback, safe=':'))
         self.end_headers()
         self.wfile.write(data)
         self.close_connection = True
+
+    def unavailable(self, exc):
+        print('kizuna-gateway: %r and fallback %r unavailable; request stopped' %
+              (exc.requested, exc.fallback), file=sys.stderr, flush=True)
+        self.send_json(424, {'error': {'code': 'models_unavailable',
+                                      'message': str(exc), 'requested_model': exc.requested,
+                                      'fallback_model': exc.fallback}})
 
     def stream_response(self, model, messages, tools, limit=None, include_usage=False):
         started = False
         disconnected = False
         created = int(time.time())
         response_id = 'chatcmpl-' + uuid.uuid4().hex
+        fallback = None
 
         def emit(delta, finish):
             nonlocal started, disconnected
@@ -339,6 +350,8 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_response(200)
                     self.send_header('Content-Type', 'text/event-stream')
                     self.send_header('Connection', 'close')
+                    if fallback is not None:
+                        self.send_header(FALLBACK_HEADER, urllib.parse.quote(fallback, safe=':'))
                     self.end_headers()
                     started = True
                     delta = dict(delta, role='assistant')
@@ -352,8 +365,9 @@ class Handler(BaseHTTPRequestHandler):
 
         try:
             buffered = []
-            with self.server.inference_lease(model):
-                finish, final = stream_upstream(self.server.controller, model, messages, tools,
+            with self.server.inference_lease(model) as selected:
+                fallback = selected.tag if selected != model else None
+                finish, final = stream_upstream(self.server.controller, selected, messages, tools,
                                          lambda delta, finish: buffered.append((delta, finish)), limit)
             for delta, reason in buffered:
                 emit(delta, reason)
@@ -369,6 +383,8 @@ class Handler(BaseHTTPRequestHandler):
             if not disconnected:
                 self.wfile.write(b'data: [DONE]\n\n')
                 self.wfile.flush()
+        except ModelsUnavailable as exc:
+            self.unavailable(exc)
         except GatewayBusy:
             if not started and not disconnected:
                 try:
@@ -404,8 +420,11 @@ class Handler(BaseHTTPRequestHandler):
                                  payload.get('stream_options', {}).get('include_usage', False))
             return
         try:
-            with self.server.inference_lease(model):
-                reply, calls, finish = call_upstream(self.server.controller, model, messages, tools, payload.get('max_completion_tokens'))
+            with self.server.inference_lease(model) as selected:
+                reply, calls, finish = call_upstream(self.server.controller, selected, messages, tools, payload.get('max_completion_tokens'))
+        except ModelsUnavailable as exc:
+            self.unavailable(exc)
+            return
         except GatewayBusy:
             self.send_json(503, {'error': {'code': 'gateway_busy', 'message': 'gateway busy or queue deadline exceeded'}})
             return
@@ -418,12 +437,13 @@ class Handler(BaseHTTPRequestHandler):
         result = {'id': 'chatcmpl-' + uuid.uuid4().hex, 'object': 'chat.completion',
                   'created': int(time.time()), 'model': model.tag,
                   'choices': [{'index': 0, 'message': message, 'finish_reason': finish}]}
-        self.send_json(200, result)
+        self.send_json(200, result, selected.tag if selected != model else None)
 
 
 class Gateway(ThreadingHTTPServer):
     daemon_threads = True
-    def __init__(self, address, controller, queue_seconds=QUEUE_SECONDS, max_waiters=MAX_WAITERS, allow_unload=False):
+    def __init__(self, address, controller, queue_seconds=QUEUE_SECONDS, max_waiters=MAX_WAITERS,
+                 allow_unload=False, *, fallback=None):
         if not local_address(address[0]) or ':' in address[0]:
             raise ValueError('gateway listener must be IPv4 loopback')
         upstream_address(controller)
@@ -435,6 +455,9 @@ class Gateway(ThreadingHTTPServer):
         if type(allow_unload) is not bool:
             raise ValueError('allow_unload must be boolean')
         self.allow_unload = allow_unload
+        if fallback is not None and fallback not in controller.by_tag:
+            raise ValueError('fallback must be a managed model')
+        self.fallback = fallback
         self.queue_seconds = queue_seconds
         self.max_waiters = max_waiters
         self._condition = threading.Condition()
@@ -469,9 +492,9 @@ class Gateway(ThreadingHTTPServer):
             while True:
                 if time.monotonic() >= deadline:
                     raise GatewayBusy('lane deadline exceeded')
-                lease = inference_lease(self.controller, model, self.allow_unload)
+                lease = inference_lease(self.controller, model, self.allow_unload, fallback=self.fallback)
                 try:
-                    lease.__enter__()
+                    selected = lease.__enter__()
                     break
                 except LaneBusy as exc:
                     remaining = deadline - time.monotonic()
@@ -480,7 +503,10 @@ class Gateway(ThreadingHTTPServer):
                     time.sleep(min(0.025, remaining))
             with contextlib.ExitStack() as stack:
                 stack.push(lease)
-                yield
+                if selected != model:
+                    print('kizuna-gateway: %r unavailable; using fallback %r' %
+                          (model.tag, selected.tag), file=sys.stderr, flush=True)
+                yield selected
         finally:
             with self._condition:
                 self._active = False
@@ -499,13 +525,17 @@ def main(argv=None):
     if args.allow_unload and args.config_file is None:
         parser.error('--allow-unload requires --config-file')
     try:
+        options = {}
         if args.config_file is None:
             models, roles = load_config()
             controller = Controller(Ollama(), STATE, models, {k: v['profile'] for k, v in roles.items()})
         else:
-            endpoint, models, roles = load_runtime_config(args.config_file)
+            data, (endpoint, models, roles) = parse_runtime_config(read_text(args.config_file))
+            if 'connection' in data:
+                options['fallback'] = models[data['connection']['fallback']].tag
             controller = Controller(Ollama(endpoint), STATE, models, roles)
-        with Gateway(('127.0.0.1', args.port), controller, args.queue_seconds, args.max_waiters, args.allow_unload) as server:
+        with Gateway(('127.0.0.1', args.port), controller, args.queue_seconds, args.max_waiters,
+                     args.allow_unload, **options) as server:
             server.serve_forever()
     except KeyboardInterrupt:
         return 0

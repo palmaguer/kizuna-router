@@ -4,6 +4,42 @@ Run `./kizuna --help`, `./kizuna init --help`, `./kizuna models --help`, `./kizu
 
 ## Configure
 
+### Guided setup
+
+Create a named connection to a local Ollama endpoint. The terminal lists the discovered models and asks you to select one for each role, followed by one general fallback:
+
+```sh
+./kizuna connect --config /absolute/path/runtime.json --interactive
+```
+
+You can supply `--name` and `--endpoint` to skip those prompts. Select by number or exact model ID. The coordinator is the light model. Other selected models, including the fallback when it differs from the coordinator, use the managed heavy lane. The common context defaults to 4096 tokens and can be set with `--context`.
+
+### Setup from Codex, Claude Code, OpenCode, or another terminal agent
+
+Ask the user for a connection name and local Ollama endpoint, then run `./kizuna models --provider ollama --endpoint URL` to obtain the model IDs as JSON. Present those IDs and ask the user to select a model for each of the five roles and a general fallback. Pass the confirmed choices as individual arguments:
+
+```sh
+./kizuna connect --config /absolute/path/runtime.json \
+  --name workstation --endpoint http://127.0.0.1:11434 \
+  --assign coordinator=light:1 --assign architect=worker:1 \
+  --assign developer=worker:1 --assign qa=light:1 --assign docs=light:1 \
+  --fallback backup:1
+```
+
+Replace the example IDs with discovered IDs. `connect` verifies the selections against a fresh listing and creates the profile only if the file does not already exist. Add `--dry-run` to preview the profile. Use the same file to install the selected client adapter and start the gateway.
+
+### Refresh and fallback
+
+```sh
+./kizuna refresh --config /absolute/path/runtime.json
+```
+
+Refresh prints the live inventory, each role's assigned and effective model, and fallback availability as JSON. It warns on stderr when a model is missing and preserves the original assignments. The gateway also checks the live inventory on each request. A missing assigned model routes to the configured fallback. If both are absent, the gateway stops before inference and returns HTTP 424. A model that comes back into the inventory is eligible on the next request. An unavailable endpoint, pending inference, or a failed inference still stops the request.
+
+The gateway logs substitutions to stderr, and the response carries the effective fallback in the `X-Kizuna-Fallback-Model` header. The Codex and Claude Code bridges forward the header and the HTTP 424 status. For automatic loading of an installed fallback, start the gateway with the profile and `--allow-unload` after confirming external Ollama clients are idle. Without that option, the fallback must already be resident and pass the usual verification.
+
+### Manual setup
+
 Discovery only lists IDs; it does not establish identity, context size or capability:
 
 ```sh

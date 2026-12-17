@@ -231,11 +231,13 @@ class Controller:
                                  lambda loaded: loaded.keys() == expected and
                                  (not loading or loaded[model.tag][1] == model.context), error)
 
-    def switch_locked(self, profile, allow_unload, heavy_first=False):
+    def switch_locked(self, profile, allow_unload, heavy_first=False, *, allow_missing_light=False):
         self.require_clear(LANES)
         target = self.models[profile]
         installed = self.api.tags()
-        for model in (self.light, target):
+        light_available = self.light.tag in installed
+        required = (target,) if allow_missing_light and not light_available else (self.light, target)
+        for model in required:
             if model.tag not in installed:
                 raise Failure(f'{model.tag} is not installed; no models were changed')
         loaded = self.checked_resident(installed)
@@ -278,13 +280,14 @@ class Controller:
         if heavy_first and target.lane == 'heavy' and target.tag not in loaded:
             loaded = self.change(target, installed, loaded.keys() | {target.tag})
             actions.append({'load': target.tag})
-        if self.light.tag not in loaded:
+        if light_available and self.light.tag not in loaded:
             loaded = self.change(self.light, installed, loaded.keys() | {self.light.tag})
             actions.append({'load': self.light.tag})
         if target.tag not in loaded:
             loaded = self.change(target, installed, loaded.keys() | {target.tag})
             actions.append({'load': target.tag})
-        self.require_model(self.light, loaded)
+        if light_available:
+            self.require_model(self.light, loaded)
         self.require_model(target, loaded)
         return {'profile': profile, 'model': target.tag, 'context': target.context,
                 'digest': installed[target.tag], 'previous_heavy': heavy,

@@ -9,6 +9,8 @@ ROOT = Path(__file__).resolve().parent
 HELP = '''Kizuna — explicit, opt-in local configuration
 
 Usage:
+  kizuna connect [options]             Discover and assign local models and a fallback
+  kizuna refresh --config PATH         Refresh model availability and report fallback use
   kizuna init [setup options]           Create a new runtime config (never overwrite)
   kizuna models [discovery options]     Discover model IDs; capabilities are unknown
   kizuna config show|set-role [options] Inspect or update an existing runtime config
@@ -35,6 +37,9 @@ def main(argv=None):
     if command in ('init', 'models'):
         script = 'kizuna_config.py'
         prefix = ['setup' if command == 'init' else 'discover']
+    elif command in ('connect', 'refresh'):
+        script = 'kizuna_config.py'
+        prefix = [command]
     elif command == 'config':
         script = 'kizuna_config.py'
         if not args or args[0] in ('-h', '--help'):
