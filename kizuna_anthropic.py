@@ -1,7 +1,7 @@
-"""Compatibility entry point for kizuna_anthropic."""
+"""Legacy checkout launcher for kizuna.gateway.anthropic."""
 
-from kizuna_router.gateway.anthropic import main
+from _kizuna_checkout import launch
 
 
 if __name__ == '__main__':
-    main()
+    launch('kizuna.gateway.anthropic')

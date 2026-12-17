@@ -1,11 +1,11 @@
 import hashlib
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from kizuna_router.integrations import opencode as kizuna_opencode
+from kizuna.integrations import opencode as kizuna_opencode
 
 class AdapterMCPTest(unittest.TestCase):
     def test_opt_in_mcp_role_permissions(self):
@@ -17,7 +17,16 @@ class AdapterMCPTest(unittest.TestCase):
             fixture = Path(__file__).parent / 'fixtures' / 'canonical-switch.json'
             cfg = kizuna_opencode.install(project, 'http://127.0.0.1:11435/v1', dry_run=True,
                                          config_file=fixture, mcp_policy=str(policy))
-            self.assertEqual(cfg['mcp']['kizuna']['command'][-2:], ['--policy', str(policy.resolve())])
+            command = cfg['mcp']['kizuna']['command']
+            self.assertEqual(command, [sys.executable, '-I', '-m', 'kizuna.integrations.mcp',
+                                       '--policy', str(policy.resolve())])
+            init = {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize',
+                    'params': {'protocolVersion': '2024-11-05', 'capabilities': {},
+                               'clientInfo': {'name': 'test', 'version': '1'}}}
+            result = subprocess.run(command, cwd=project, input=json.dumps(init) + '\n',
+                                    capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout)['result']['serverInfo']['name'], 'kizuna')
             self.assertEqual(cfg['agent']['qa']['permission']['kizuna_kizuna_qa_run'], 'allow')
             self.assertEqual(cfg['agent']['docs']['permission']['kizuna_kizuna_docs_apply'], 'allow')
             self.assertNotIn('kizuna_kizuna_docs_apply', cfg['agent']['developer']['permission'])

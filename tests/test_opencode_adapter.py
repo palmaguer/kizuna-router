@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from kizuna_router.integrations import opencode as adapter
+from kizuna.integrations import opencode as adapter
 
 FIXTURE = pathlib.Path(__file__).parent / 'fixtures' / 'canonical-switch.json'
 
@@ -22,7 +22,7 @@ class AdapterTests(unittest.TestCase):
             path = pathlib.Path(d)
             source = path / 'canonical.json'
             source.write_text(json.dumps(data))
-            proc = subprocess.run([sys.executable, '-m', 'kizuna_router.integrations.opencode',
+            proc = subprocess.run([sys.executable, '-m', 'kizuna.integrations.opencode',
                                    'install', '--destination', d,
                                    '--gateway', 'http://127.0.0.1:11435/v1', '--config-file', str(source)],
                                   capture_output=True, text=True)
@@ -51,7 +51,7 @@ class AdapterTests(unittest.TestCase):
                 else:
                     item['providers']['local']['context'] = 0
                 source.write_text(json.dumps(item))
-                proc = subprocess.run([sys.executable, '-m', 'kizuna_router.integrations.opencode',
+                proc = subprocess.run([sys.executable, '-m', 'kizuna.integrations.opencode',
                                        'install', '--destination', d,
                                        '--gateway', 'http://127.0.0.1:11435/v1', '--config-file', str(source)],
                                       capture_output=True, text=True)

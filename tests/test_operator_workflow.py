@@ -5,7 +5,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-SCRIPT = Path(__file__).resolve().parents[1] / 'operator_workflow.py'
 
 
 class OperatorWorkflowTests(unittest.TestCase):
@@ -17,7 +16,7 @@ class OperatorWorkflowTests(unittest.TestCase):
             target.write_text('old\n')
             patch = root / 'change.diff'
             patch.write_text('--- a/guide.md\n+++ b/guide.md\n@@ -1 +1 @@\n-old\n+new\n')
-            cmd = [sys.executable, str(SCRIPT), 'docs', '--workspace', d, '--patch', str(patch), '--approve', 'guide.md', '--preimage-sha256', hashlib.sha256(b'old\n').hexdigest()]
+            cmd = [sys.executable, '-m', 'kizuna.workflows.operator', 'docs', '--workspace', d, '--patch', str(patch), '--approve', 'guide.md', '--preimage-sha256', hashlib.sha256(b'old\n').hexdigest()]
             preview = subprocess.run(cmd, capture_output=True, text=True)
             self.assertEqual(preview.returncode, 0, preview.stderr)
             self.assertEqual(target.read_text(), 'old\n')
@@ -35,7 +34,7 @@ class OperatorWorkflowTests(unittest.TestCase):
             link.symlink_to(root, target_is_directory=True)
             patch = Path(d) / 'change.diff'
             patch.write_text('--- a/guide.md\n+++ b/guide.md\n@@ -1 +1 @@\n-old\n+new\n')
-            result = subprocess.run([sys.executable, str(SCRIPT), 'docs', '--workspace', str(link), '--patch', str(patch), '--approve', 'guide.md', '--preimage-sha256', hashlib.sha256(b'old\n').hexdigest(), '--apply'], capture_output=True)
+            result = subprocess.run([sys.executable, '-m', 'kizuna.workflows.operator', 'docs', '--workspace', str(link), '--patch', str(patch), '--approve', 'guide.md', '--preimage-sha256', hashlib.sha256(b'old\n').hexdigest(), '--apply'], capture_output=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual((root / 'guide.md').read_text(), 'old\n')
 
@@ -60,7 +59,7 @@ class OperatorWorkflowTests(unittest.TestCase):
             for name, diff, sha in cases:
                 with self.subTest(name=name, diff=diff):
                     patch.write_text(diff)
-                    cmd = [sys.executable, str(SCRIPT), 'docs', '--workspace', d, '--patch', str(patch), '--approve', name, '--preimage-sha256', sha, '--apply']
+                    cmd = [sys.executable, '-m', 'kizuna.workflows.operator', 'docs', '--workspace', d, '--patch', str(patch), '--approve', name, '--preimage-sha256', sha, '--apply']
                     result = subprocess.run(cmd, capture_output=True, text=True)
                     self.assertNotEqual(result.returncode, 0, result.stdout)
                     self.assertEqual((root / 'guide.md').read_text(), 'old\n')
@@ -71,7 +70,7 @@ class OperatorWorkflowTests(unittest.TestCase):
             root = Path(d)
             manifest = root / 'checks.json'
             manifest.write_text(json.dumps({'suite': {'argv': [sys.executable, '-c', "print('actual-output'); raise SystemExit(7)"]}}))
-            cmd = [sys.executable, str(SCRIPT), 'qa', '--workspace', d, '--manifest', str(manifest), '--check', 'suite']
+            cmd = [sys.executable, '-m', 'kizuna.workflows.operator', 'qa', '--workspace', d, '--manifest', str(manifest), '--check', 'suite']
             denied = subprocess.run(cmd, capture_output=True, text=True)
             self.assertNotEqual(denied.returncode, 0)
             result = subprocess.run(cmd + ['--ack-test-effects'], capture_output=True, text=True)

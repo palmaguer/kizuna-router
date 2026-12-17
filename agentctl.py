@@ -1,9 +1,7 @@
-"""Compatibility entry point for agentctl."""
+"""Legacy checkout launcher for kizuna.cli.agentctl."""
 
-import sys
-
-from kizuna_router.cli.agentctl import main
+from _kizuna_checkout import launch
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    launch('kizuna.cli.agentctl')

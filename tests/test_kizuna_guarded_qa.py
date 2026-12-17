@@ -5,8 +5,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / 'kizuna_guarded_qa.py'
 
 
 class GuardedQATest(unittest.TestCase):
@@ -17,7 +15,7 @@ class GuardedQATest(unittest.TestCase):
             manifest.write_text(json.dumps({'checks': {'approved': {
                 'argv': [sys.executable, '-c', 'import sys; sys.exit(37)'],
                 'timeout': 2}}}))
-            proc = subprocess.run([sys.executable, str(SCRIPT), '--acknowledge-effects', '--workspace', tmp,
+            proc = subprocess.run([sys.executable, '-m', 'kizuna.workflows.guarded_qa', '--acknowledge-effects', '--workspace', tmp,
                                    '--manifest', str(manifest), 'approved'],
                                   text=True, capture_output=True)
             self.assertEqual(proc.returncode, 1, proc.stderr)
@@ -35,7 +33,7 @@ class GuardedQATest(unittest.TestCase):
             manifest.write_text(json.dumps({'checks': {'approved': {
                 'argv': [sys.executable, '-c', 'open("marker", "w").write("ran")'],
                 'timeout': 2}}}))
-            proc = subprocess.run([sys.executable, str(SCRIPT), '--workspace', tmp,
+            proc = subprocess.run([sys.executable, '-m', 'kizuna.workflows.guarded_qa', '--workspace', tmp,
                                    '--manifest', str(manifest), 'approved'],
                                   text=True, capture_output=True)
             self.assertNotEqual(proc.returncode, 0)
@@ -49,7 +47,7 @@ class GuardedQATest(unittest.TestCase):
             entry = json.dumps({'argv': [sys.executable, '-c',
                                         'open("marker", "w").write("ran")'], 'timeout': 2})
             manifest.write_text('{"checks":{"approved":' + entry + ',"approved":' + entry + '}}')
-            proc = subprocess.run([sys.executable, str(SCRIPT), '--acknowledge-effects',
+            proc = subprocess.run([sys.executable, '-m', 'kizuna.workflows.guarded_qa', '--acknowledge-effects',
                                    '--workspace', tmp, '--manifest', str(manifest), 'approved'],
                                   text=True, capture_output=True)
             self.assertNotEqual(proc.returncode, 0)

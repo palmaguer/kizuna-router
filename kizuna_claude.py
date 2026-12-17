@@ -1,7 +1,7 @@
-"""Compatibility entry point for kizuna_claude."""
+"""Legacy checkout launcher for kizuna.integrations.claude."""
 
-from kizuna_router.integrations.claude import main
+from _kizuna_checkout import launch
 
 
 if __name__ == '__main__':
-    main()
+    launch('kizuna.integrations.claude')

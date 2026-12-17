@@ -8,8 +8,8 @@ from pathlib import Path
 from unittest.mock import patch
 from http.server import ThreadingHTTPServer
 
-from kizuna_router.gateway import server as kizuna_gateway
-from kizuna_router.integrations import opencode as kizuna_opencode
+from kizuna.gateway import server as kizuna_gateway
+from kizuna.integrations import opencode as kizuna_opencode
 from test_gateway_transition import Fake
 
 ROOT = Path(__file__).resolve().parent.parent

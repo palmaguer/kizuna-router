@@ -1,5 +1,4 @@
 import json
-import os
 import subprocess
 import sys
 import tempfile
@@ -7,37 +6,37 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-from kizuna_router.cli import main as kizuna_cli
+from kizuna.cli import main as kizuna_cli
 
 
 class FacadeTests(unittest.TestCase):
     def test_models_dispatch_preserves_arguments_and_exit_code(self):
-        with mock.patch.object(kizuna_cli.subprocess, 'run') as run:
-            run.return_value.returncode = 17
+        with mock.patch.object(kizuna_cli, 'import_module') as load:
+            load.return_value.main.return_value = 17
             self.assertEqual(kizuna_cli.main(['models', '--provider', 'ollama', '--endpoint', 'http://127.0.0.1:11434']), 17)
-            self.assertEqual(run.call_args.args[0], [sys.executable, str(ROOT / 'kizuna_config.py'), 'discover', '--provider', 'ollama', '--endpoint', 'http://127.0.0.1:11434'])
-            self.assertNotIn('shell', run.call_args.kwargs)
+            load.assert_called_once_with('kizuna.config.commands')
+            load.return_value.main.assert_called_once_with(
+                ['discover', '--provider', 'ollama', '--endpoint', 'http://127.0.0.1:11434'])
 
     def test_refuses_relative_paths_and_unsupported_clients(self):
-        with mock.patch.object(kizuna_cli.subprocess, 'run') as run:
+        with mock.patch.object(kizuna_cli, 'import_module') as load:
             for args in (['init', '--config', 'relative'], ['install', 'opencode', '--destination=relative'], ['uninstall', 'generic'], ['install', 'opencode', '--dest', 'relative'], ['init', '--conf=relative']):
                 self.assertEqual(kizuna_cli.main(args), 2)
-            run.assert_not_called()
+            load.assert_not_called()
 
     def test_dispatch_clients_and_config_preserves_exact_args(self):
-        cases = [(['init', '--config', '/tmp/a', '--dry-run'], 'kizuna_config.py', ['setup', '--config', '/tmp/a', '--dry-run']),
-                 (['config', 'set-role', '--config=/tmp/a', '--role', 'qa', '--profile', 'p'], 'kizuna_config.py', ['set-role', '--config=/tmp/a', '--role', 'qa', '--profile', 'p']),
-                 (['install', 'codex', '--destination', '/tmp/a', '--dry-run'], 'kizuna_codex.py', ['install', '--destination', '/tmp/a', '--dry-run']),
-                 (['uninstall', 'opencode', '--destination', '/tmp/a'], 'kizuna_opencode.py', ['uninstall', '--destination', '/tmp/a']),
-                 (['install', 'claude', '--destination', '/tmp/a', '--dry-run'], 'kizuna_claude.py', ['install', '--destination', '/tmp/a', '--dry-run']),
-                 (['uninstall', 'claude', '--destination', '/tmp/a'], 'kizuna_claude.py', ['uninstall', '--destination', '/tmp/a'])]
-        with mock.patch.object(kizuna_cli.subprocess, 'run') as run:
-            run.return_value.returncode = 0
-            for args, script, forwarded in cases:
+        cases = [(['init', '--config', '/tmp/a', '--dry-run'], 'kizuna.config.commands', ['setup', '--config', '/tmp/a', '--dry-run']),
+                 (['config', 'set-role', '--config=/tmp/a', '--role', 'qa', '--profile', 'p'], 'kizuna.config.commands', ['set-role', '--config=/tmp/a', '--role', 'qa', '--profile', 'p']),
+                 (['install', 'codex', '--destination', '/tmp/a', '--dry-run'], 'kizuna.integrations.codex', ['install', '--destination', '/tmp/a', '--dry-run']),
+                 (['uninstall', 'opencode', '--destination', '/tmp/a'], 'kizuna.integrations.opencode', ['uninstall', '--destination', '/tmp/a']),
+                 (['install', 'claude', '--destination', '/tmp/a', '--dry-run'], 'kizuna.integrations.claude', ['install', '--destination', '/tmp/a', '--dry-run']),
+                 (['uninstall', 'claude', '--destination', '/tmp/a'], 'kizuna.integrations.claude', ['uninstall', '--destination', '/tmp/a'])]
+        with mock.patch.object(kizuna_cli, 'import_module') as load:
+            load.return_value.main.return_value = 0
+            for args, module, forwarded in cases:
                 self.assertEqual(kizuna_cli.main(args), 0)
-                self.assertEqual(run.call_args.args[0], [sys.executable, str(ROOT / script), *forwarded])
+                self.assertEqual(load.call_args.args, (module,))
+                self.assertEqual(load.return_value.main.call_args.args, (forwarded,))
 
     def test_init_and_opencode_dry_run_and_collision(self):
         with tempfile.TemporaryDirectory() as d:
@@ -45,7 +44,8 @@ class FacadeTests(unittest.TestCase):
             project = Path(d) / 'project'
             project.mkdir()
             def cli(*args):
-                return subprocess.run([sys.executable, str(ROOT / 'kizuna'), *map(str, args)], capture_output=True, text=True)
+                return subprocess.run([str(Path(sys.executable).parent / 'kizuna'), *map(str, args)],
+                                      cwd=project, capture_output=True, text=True)
             init = ['init', '--config', config, '--provider', 'ollama', '--endpoint', 'http://127.0.0.1:11434', '--model', 'example', '--weight', 'light', '--context', '4096']
             for role in ('coordinator', 'architect', 'developer', 'qa', 'docs'):
                 init += ['--role', role]

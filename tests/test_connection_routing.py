@@ -11,12 +11,12 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
-from kizuna_router.gateway import anthropic as kizuna_anthropic
-from kizuna_router.gateway import server as kizuna_gateway
-from kizuna_router.gateway import responses as kizuna_responses
+from kizuna.gateway import anthropic as kizuna_anthropic
+from kizuna.gateway import server as kizuna_gateway
+from kizuna.gateway import responses as kizuna_responses
 from test_gateway_transition import Fake
 
-ROOT = Path(__file__).resolve().parents[1]
+BIN = Path(sys.executable).parent
 
 
 class StreamingFake(Fake):
@@ -49,7 +49,7 @@ class ConnectionRoutingTests(unittest.TestCase):
         self.addCleanup(server.shutdown)
 
     def cli(self, *args, input=None):
-        return subprocess.run([sys.executable, str(ROOT / 'kizuna'), *args,
+        return subprocess.run([sys.executable, '-m', 'kizuna', *args,
                                '--config', str(self.config)], input=input, text=True,
                               capture_output=True, timeout=10)
 
@@ -98,10 +98,10 @@ class ConnectionRoutingTests(unittest.TestCase):
         env = dict(os.environ, HOME=str(self.config.parent), XDG_CONFIG_HOME=str(config_home))
 
         def run(script, *args, input=None):
-            return subprocess.run([str(ROOT / script), *args], cwd=self.config.parent,
+            return subprocess.run([str(BIN / script), *args], cwd=self.config.parent,
                                   env=env, input=input, text=True, capture_output=True, timeout=10)
 
-        answers = ('workstation\n' + self.endpoint + '\nlight:1\nworker:1\nworker:1\n'
+        answers = ('\nworkstation\n' + self.endpoint + '\nlight:1\nworker:1\nworker:1\n'
                    'light:1\nlight:1\nbackup:1\n')
         preview = run('kizuna', 'connect', '--interactive', '--dry-run', input=answers)
         self.assertEqual(preview.returncode, 0, preview.stderr)
@@ -124,12 +124,17 @@ class ConnectionRoutingTests(unittest.TestCase):
         switched = run('model-switch', 'architect')
         self.assertEqual(switched.returncode, 0, switched.stderr)
         self.assertEqual(json.loads(switched.stdout)['model'], 'worker:1')
+        role = run('agentctl', 'run', 'architect', '--input', '-', input='Plan a change.')
+        self.assertEqual(role.returncode, 0, role.stderr)
+        self.assertEqual(json.loads(role.stdout)['content'], 'ok')
         self.assertFalse(self.config.exists())
 
     def test_interactive_setup_and_refresh_report_missing_roles(self):
-        result = self.cli('connect', '--interactive', input=(
+        result = self.cli('connect', '--provider', 'ollama', '--interactive', input=(
             'workstation\n' + self.endpoint + '\nlight:1\nworker:1\nworker:1\nlight:1\nlight:1\nbackup:1\n'))
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('Backend (', result.stdout)
+        self.assertIn('Ollama endpoint URL', result.stdout)
         original = self.config.read_bytes()
         del self.upstream.installed['worker:1']
         result = self.cli('refresh')

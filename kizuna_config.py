@@ -1,7 +1,7 @@
-"""Compatibility entry point for kizuna_config."""
+"""Legacy checkout launcher for kizuna.config.commands."""
 
-from kizuna_router.config.commands import main
+from _kizuna_checkout import launch
 
 
 if __name__ == '__main__':
-    main()
+    launch('kizuna.config.commands')

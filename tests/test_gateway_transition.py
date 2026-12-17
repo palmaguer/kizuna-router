@@ -11,9 +11,10 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from kizuna_router.runtime.controller import Controller, Failure, Model
-from kizuna_router.runtime.ollama import Ollama
-from kizuna_router.gateway.server import Gateway
+from kizuna.runtime.backend import Failure, Model
+from kizuna.runtime.controller import Controller
+from kizuna.backends.ollama import Ollama
+from kizuna.gateway.server import Gateway
 
 
 class Fake(BaseHTTPRequestHandler):
@@ -122,7 +123,7 @@ class TransitionTests(unittest.TestCase):
 
     def test_cli_reports_missing_user_config(self):
         env = dict(os.environ, XDG_CONFIG_HOME=str(Path(self.temp.name) / 'missing'))
-        result = subprocess.run([sys.executable, 'kizuna_gateway.py', '--allow-unload'],
+        result = subprocess.run([sys.executable, '-m', 'kizuna.gateway.server', '--allow-unload'],
                                 capture_output=True, text=True, env=env)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('kizuna connect --interactive', result.stderr)
@@ -177,9 +178,10 @@ class TransitionTests(unittest.TestCase):
         self.up.release.clear()
         script = '''from pathlib import Path
 import sys
-from kizuna_router.runtime.controller import Controller, Model
-from kizuna_router.runtime.ollama import Ollama
-from kizuna_router.runtime.lease import inference_lease
+from kizuna.runtime.backend import Model
+from kizuna.runtime.controller import Controller
+from kizuna.backends.ollama import Ollama
+from kizuna.runtime.lease import inference_lease
 models = {"light": Model("light:1",4096,"light"), "a": Model("a:1",4096,"heavy"), "b": Model("b:1",4096,"heavy")}
 c = Controller(Ollama(sys.argv[1]), Path(sys.argv[2]), models, {})
 with inference_lease(c, models["b"], True): pass

@@ -1,19 +1,23 @@
 {
   "providers": {
-    "lmstudio": {
-      "baseUrl": "http://127.0.0.1:1234/v1",
+    "kizuna": {
+      "baseUrl": "http://127.0.0.1:11438/v1",
+      "apiKey": "local",
       "api": "openai-completions",
-      "apiKey": "lm-studio",
       "compat": {
         "supportsStore": false,
         "supportsDeveloperRole": false,
         "supportsReasoningEffort": false,
-        "supportsStrictMode": false
+        "supportsStrictMode": false,
+        "maxTokensField": "max_completion_tokens"
       },
       "models": [
         {
           "id": "google/gemma-4-12b",
-          "input": ["text"],
+          "input": [
+            "text"
+          ],
+          "reasoning": false,
           "contextWindow": 8192,
           "maxTokens": 2048
         }

@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
-"""Compatibility entry point for operator_workflow."""
+"""Legacy checkout launcher for kizuna.workflows.operator."""
 
-import sys
-
-from kizuna_router.workflows.operator import main
+from _kizuna_checkout import launch
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    launch('kizuna.workflows.operator')

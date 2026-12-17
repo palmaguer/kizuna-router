@@ -2,9 +2,10 @@ import json
 import unittest
 import threading
 import http.client
+import socket
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from kizuna_router.gateway.responses import translate_request, Server, endpoint
+from kizuna.gateway.responses import translate_request, Server, endpoint
 
 
 class RequestTests(unittest.TestCase):
@@ -58,7 +59,7 @@ class RequestTests(unittest.TestCase):
         with self.assertRaises(ValueError): translate_request(payload)
 
     def test_patch_subset_edges(self):
-        from kizuna_router.gateway.responses import validate_patch
+        from kizuna.gateway.responses import validate_patch
         valid = [
             '*** Begin Patch\n*** Add File: dir/a\n+\n+text\n*** End Patch',
             '*** Begin Patch\n*** Delete File: a\n*** End Patch\n',
@@ -193,6 +194,13 @@ class IntegrationTests(unittest.TestCase):
         conn.close()
         return status, data
 
+    def admission_status(self):
+        # Busy or latched bridges reject the connection before reading HTTP.
+        with socket.create_connection(self.bridge.server_address, timeout=5) as conn:
+            with http.client.HTTPResponse(conn) as response:
+                response.begin()
+                return response.status
+
     def test_fake_gateway_text_and_tool_roundtrip(self):
         FakeGateway.tool = True
         request = {'model': 'exact-tag', 'stream': True, 'input': [{'role': 'user', 'content': 'hi'}],
@@ -295,7 +303,7 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(self.bridge.last_failure, 'custom_call_validation')
         self.assertEqual(log.getvalue(), 'kizuna-responses: latched: custom_call_validation\n')
         self.assertNotIn('SECRET', data)
-        self.assertEqual(self.post(body)[0], 503)
+        self.assertEqual(self.admission_status(), 503)
         self.assertEqual(len(FakeGateway.requests), 1)
 
     def test_uncertain_upstream_blocks_subsequent_requests(self):
@@ -304,7 +312,7 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(self.post(body)[0], 502)
         self.assertEqual(self.bridge.last_failure, 'gateway_or_stream')
         FakeGateway.incomplete = False
-        self.assertEqual(self.post(body)[0], 503)
+        self.assertEqual(self.admission_status(), 503)
         self.assertEqual(len(FakeGateway.requests), 1)
 
     def test_undeclared_tool_cannot_be_completed(self):
@@ -322,8 +330,7 @@ class IntegrationTests(unittest.TestCase):
         worker.start()
         try:
             self.assertTrue(FakeGateway.entered.wait(2))
-            status, _ = self.post(body)
-            self.assertEqual(status, 503)
+            self.assertEqual(self.admission_status(), 503)
             self.assertEqual(len(FakeGateway.requests), 1)
         finally:
             FakeGateway.gate.set()

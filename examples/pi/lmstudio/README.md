@@ -1,27 +1,18 @@
-# Pi with LM Studio
+# LM Studio backend for Pi
 
-Use this setup to test local models in Pi while working in the Kizuna checkout. Pi sends chat and tool requests directly to LM Studio. Kizuna's gateway, role routing, and model residency management currently require Ollama.
+Use LM Studio 0.4.0 or newer with the Developer server bound to loopback. Download `google/gemma-4-12b` in LM Studio before trying this example. Kizuna discovers installed LLMs and manages model residency through LM Studio's native REST API. It sends conversations through the same server's OpenAI-compatible endpoint. [LM Studio REST API](https://lmstudio.ai/docs/developer/rest)
 
-From the checkout, start the LM Studio server on port 1234 if it is stopped. With `google/gemma-4-12b` already downloaded in LM Studio, load it with an 8,192-token context and one parallel prediction. The example assumes the server is bound to loopback and has API authentication disabled. [LM Studio API](https://lmstudio.ai/docs/developer/openai-compat) · [Model loading](https://lmstudio.ai/docs/cli/local-models/load)
-
-```sh
-lms server status
-# If stopped:
-# lms server start --bind 127.0.0.1 --port 1234
-lms load google/gemma-4-12b --context-length 8192 --parallel 1 --ttl 300
-lms ps
-curl --fail --silent --show-error http://127.0.0.1:1234/v1/models
-```
-
-Give Pi a separate agent directory and run a read-only test.
+From the repository root, inspect the inventory and launch Pi.
 
 ```sh
-pi_agent_dir="$(mktemp -d)"
-cp examples/pi/lmstudio/models.json "$pi_agent_dir/models.json"
-pi --agent-dir "$pi_agent_dir" --offline --no-approve --no-extensions \
-  --no-mcp --no-skills --no-context-files --no-session \
-  --model lmstudio/google/gemma-4-12b --thinking off --tools read \
-  -p 'Use the read tool to read the first line of README.md (offset 1, limit 1). Return only that line verbatim.'
+# Start the LM Studio server in the Developer tab if needed.
+kizuna models --provider lmstudio --endpoint http://127.0.0.1:1234
+agentctl status --config-file examples/pi/lmstudio/runtime.json
+kizuna pi --config-file "$PWD/examples/pi/lmstudio/runtime.json"
 ```
 
-Omit `-p` and its prompt for an interactive session. To try a different tool-capable model, use its exact ID from `/v1/models` in `models.json` and after `lmstudio/` in the Pi command. Set Pi's `contextWindow` to the context the server allocated. If your server requires a token, set the provider's `apiKey` to an environment-variable reference such as `$LM_STUDIO_API_KEY`. [Pi model configuration](https://docs.pi.dev/latest/models-configuration)
+If LM Studio requires an API token, set `LM_API_TOKEN` in the environment of Kizuna before running these commands. Kizuna supplies the local gateway URL to Pi automatically. [LM Studio token authentication](https://lmstudio.ai/docs/developer/core/authentication)
+
+The launcher enables the gateway to load the configured model on demand. When switching between managed heavy models, it verifies the old instance left memory before loading the replacement and checks that the coordinator stays resident. In LM Studio, leave room for both the coordinator and the selected heavy model and disable automatic eviction settings that would displace the coordinator. A matching model preloaded at the configured context can also be used without automatic switching. [LM Studio server settings](https://lmstudio.ai/docs/developer/core/server/settings)
+
+The example tests text and function tools. Kizuna sends a complete LM Studio chat request and exposes the validated reply to Pi as SSE. LM Studio reports loaded-instance IDs and context. Kizuna reports an inventory fingerprint because LM Studio's REST API does not publish a digest of the weights. The managed CLI accepts `--no-think` for Ollama; configure LM Studio thinking in the model or server settings. [LM Studio model inventory](https://lmstudio.ai/docs/developer/rest/list)

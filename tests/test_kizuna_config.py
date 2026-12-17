@@ -8,12 +8,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-CLI = ROOT / 'kizuna_config.py'
 
 class ConfigTests(unittest.TestCase):
     def run_cli(self, *args, input=None):
-        return subprocess.run([sys.executable, str(CLI), *map(str, args)], input=input, text=True, capture_output=True)
+        return subprocess.run([sys.executable, '-m', 'kizuna.config.commands', *map(str, args)], input=input, text=True, capture_output=True)
 
     def test_set_role_changes_only_role_and_preserves_mode(self):
         with tempfile.TemporaryDirectory() as d:
@@ -76,7 +74,7 @@ class ConfigTests(unittest.TestCase):
                 self.assertEqual(path.read_text(), raw)
 
     def test_changed_snapshot_is_not_overwritten(self):
-        from kizuna_router.config import commands as module
+        from kizuna.config import commands as module
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / 'config.json'
             path.write_text('original')

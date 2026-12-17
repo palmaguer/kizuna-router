@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
-from kizuna_router.cli.main import main
-import sys
-sys.exit(main())
+"""Legacy checkout launcher for kizuna."""
+
+from _kizuna_checkout import launch
+
+
+if __name__ == '__main__':
+    launch('kizuna')

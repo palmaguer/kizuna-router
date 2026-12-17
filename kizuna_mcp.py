@@ -1,9 +1,7 @@
-"""Compatibility entry point for kizuna_mcp."""
+"""Legacy checkout launcher for kizuna.integrations.mcp."""
 
-import sys
-
-from kizuna_router.integrations.mcp import main
+from _kizuna_checkout import launch
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    launch('kizuna.integrations.mcp')

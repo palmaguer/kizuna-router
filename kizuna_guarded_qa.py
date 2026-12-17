@@ -1,9 +1,7 @@
-"""Compatibility entry point for kizuna_guarded_qa."""
+"""Legacy checkout launcher for kizuna.workflows.guarded_qa."""
 
-import sys
-
-from kizuna_router.workflows.guarded_qa import main
+from _kizuna_checkout import launch
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    launch('kizuna.workflows.guarded_qa')

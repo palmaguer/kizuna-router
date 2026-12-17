@@ -5,7 +5,7 @@ import json
 import threading
 import urllib.error
 import urllib.request
-from kizuna_router.gateway import anthropic as b
+from kizuna.gateway import anthropic as b
 
 class CompatibilityTests(unittest.TestCase):
     def request(self):

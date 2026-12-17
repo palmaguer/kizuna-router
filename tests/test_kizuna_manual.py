@@ -8,8 +8,6 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / 'kizuna_manual.py'
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -51,7 +49,7 @@ class ManualTests(unittest.TestCase):
         self.config.write_text(json.dumps(self.settings))
 
     def run_cli(self, request=None, accepted=True, extra=()):
-        args = [sys.executable, str(SCRIPT), '--config', str(self.config), '--role', 'coder']
+        args = [sys.executable, '-m', 'kizuna.inference.manual', '--config', str(self.config), '--role', 'coder']
         if accepted:
             args.append('--accept-manual-residency')
         result = subprocess.run(args + list(extra), input=json.dumps(request or {'messages': [{'role': 'user', 'content': 'hello'}]}), capture_output=True, text=True, timeout=5)

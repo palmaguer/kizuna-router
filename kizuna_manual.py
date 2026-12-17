@@ -1,9 +1,7 @@
-"""Compatibility entry point for kizuna_manual."""
+"""Legacy checkout launcher for kizuna.inference.manual."""
 
-import sys
-
-from kizuna_router.inference.manual import main
+from _kizuna_checkout import launch
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    launch('kizuna.inference.manual')

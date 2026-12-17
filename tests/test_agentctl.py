@@ -3,8 +3,9 @@ import threading
 import unittest
 from pathlib import Path
 
-from kizuna_router.runtime.controller import Controller, Failure, Model
-from kizuna_router.workflows.checks import run_check
+from kizuna.runtime.backend import Failure, Model
+from kizuna.runtime.controller import Controller
+from kizuna.workflows.checks import run_check
 
 LIGHT = 'qwen3.5:9b-64k'
 ARCH = 'qwen4:35b-a3b-262k'
@@ -29,10 +30,10 @@ class LocalRuntime:
     def resident(self):
         return self.loaded.copy()
 
-    def change(self, model, keep_alive):
+    def set_resident(self, model, *, load):
         self.on_change()
-        self.calls.append(('load' if keep_alive else 'stop', model.tag))
-        if keep_alive:
+        self.calls.append(('load' if load else 'stop', model.tag))
+        if load:
             self.loaded[model.tag] = (self.installed[model.tag], model.context)
             if self.drop_light and model.tag != LIGHT:
                 self.loaded.pop(LIGHT, None)
@@ -126,13 +127,13 @@ class ControllerTests(unittest.TestCase):
                     runtime = LocalRuntime()
                     runtime.loaded = {LIGHT: (LIGHT, 65536), ARCH: (ARCH, 32768)}
                     controller = Controller(runtime, Path(directory), self.models, self.roles, wait=0)
-                    original = runtime.change
-                    def change(model, keep_alive):
+                    original = runtime.set_resident
+                    def change(model, *, load):
                         if len(runtime.calls) == index:
-                            runtime.calls.append(('load' if keep_alive else 'stop', model.tag))
+                            runtime.calls.append(('load' if load else 'stop', model.tag))
                             raise Failure('simulated lost response')
-                        return original(model, keep_alive)
-                    runtime.change = change
+                        return original(model, load=load)
+                    runtime.set_resident = change
                     with self.assertRaisesRegex(Failure, 'lost response'):
                         controller.switch('architecture', allow_unload=True)
                     self.assertEqual(runtime.calls, sequence[:index + 1])
@@ -328,23 +329,23 @@ class RoutingTests(unittest.TestCase):
                 })}
 
     def test_a_different_suggested_action_cannot_override_approval(self):
-        from kizuna_router.cli.agentctl import approved_handoff
+        from kizuna.cli.agentctl import approved_handoff
         with self.assertRaisesRegex(Failure, 'approval does not match'):
             approved_handoff(self.report('development-fast'), 'architecture', LIGHT)
 
     def test_approved_action_returns_fixed_role_and_structured_task(self):
-        from kizuna_router.cli.agentctl import approved_handoff
+        from kizuna.cli.agentctl import approved_handoff
         role, task = approved_handoff(self.report('architecture'), 'architecture', LIGHT)
         self.assertEqual(role, 'architect')
         self.assertIn('Missing keys return None.', task)
 
     def test_qa_routes_are_not_model_dispatchable(self):
-        from kizuna_router.cli.agentctl import approved_handoff
+        from kizuna.cli.agentctl import approved_handoff
         with self.assertRaisesRegex(Failure, 'not dispatchable'):
             approved_handoff(self.report('run-qa'), 'run-qa', LIGHT)
 
     def test_report_without_required_fields_is_rejected(self):
-        from kizuna_router.cli.agentctl import approved_handoff
+        from kizuna.cli.agentctl import approved_handoff
         report = self.report('architecture')
         report['content'] = '{"next_action": "architecture"}'
         with self.assertRaisesRegex(Failure, 'invalid coordinator handoff'):

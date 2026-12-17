@@ -1,3 +1,4 @@
+import sys
 """Opt-in installed OpenCode v2.5.1 adapter smoke test; fake inference only."""
 import json
 import hashlib
@@ -9,10 +10,10 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from kizuna_router.runtime.controller import Controller
-from kizuna_router.runtime.ollama import Ollama
-from kizuna_router.gateway.server import Gateway
-from kizuna_router.config.runtime import load_runtime_config
+from kizuna.runtime.controller import Controller
+from kizuna.backends.ollama import Ollama
+from kizuna.gateway.server import Gateway
+from kizuna.config.runtime import load_runtime_config
 
 
 class Fake(BaseHTTPRequestHandler):
@@ -96,8 +97,7 @@ class InstalledAdapterE2E(unittest.TestCase):
                 policy.write_text(json.dumps({'workspace': str(work), 'manifest': str(manifest), 'checks': ['safe'], 'patches': {'p': {'path': 'fixture.md', 'preimage_sha256': hashlib.sha256(b'old\n').hexdigest(), 'diff': '--- a/fixture.md\n+++ b/fixture.md\n@@ -1 +1 @@\n-old\n+new\n'}}}))
                 upstream.work, upstream.role = work, 'developer'
                 upstream.delegated, upstream.read_called = False, False
-                adapter = pathlib.Path(__file__).resolve().parent.parent / 'kizuna_opencode.py'
-                result = subprocess.run(['/usr/bin/python3', str(adapter), 'install', '--destination', str(work),
+                result = subprocess.run([sys.executable, '-I', '-m', 'kizuna.integrations.opencode', 'install', '--destination', str(work),
                                          '--gateway', 'http://127.0.0.1:%d/v1' % gateway.server_port,
                                          '--config-file', str(source), '--mcp-policy', str(policy)], capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)

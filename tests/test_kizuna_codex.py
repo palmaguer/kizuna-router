@@ -14,7 +14,7 @@ try:
 except ImportError:
     tomllib = None
 
-from kizuna_router.integrations import codex as kizuna_codex
+from kizuna.integrations import codex as kizuna_codex
 
 
 class CodexAdapterTest(unittest.TestCase):

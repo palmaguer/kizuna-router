@@ -1,6 +1,6 @@
 import unittest
 
-from kizuna_router.gateway.anthropic import translate_request
+from kizuna.gateway.anthropic import translate_request
 
 
 class ResultProtocolTests(unittest.TestCase):

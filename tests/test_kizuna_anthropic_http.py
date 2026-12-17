@@ -5,7 +5,7 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from kizuna_router.gateway import anthropic as bridge
+from kizuna.gateway import anthropic as bridge
 
 
 class FakeGateway(BaseHTTPRequestHandler):

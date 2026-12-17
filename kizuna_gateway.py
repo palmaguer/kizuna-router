@@ -1,9 +1,7 @@
-"""Compatibility entry point for kizuna_gateway."""
+"""Legacy checkout launcher for kizuna.gateway.server."""
 
-import sys
-
-from kizuna_router.gateway.server import main
+from _kizuna_checkout import launch
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    launch('kizuna.gateway.server')

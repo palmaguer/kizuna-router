@@ -1,12 +1,12 @@
 # Experimental OpenCode adapter
 
-This adapter targets the locally tested OpenCode v2.5.1 configuration format. It reads the same user runtime configuration as the gateway. Use `--config-file` to override the location. It uses adapter-specific prompts (not the proposal-only `roles/*.md` prompts) and writes only into an explicitly selected, existing project directory. The canonical runtime supports only local Ollama providers, not generic OpenAI or Anthropic backends; unsupported or invalid mappings fail rather than falling back. This is not a generic endpoint integration.
+This adapter targets the locally tested OpenCode v2.5.1 configuration format. It reads the same user runtime configuration as the gateway. Use `--config-file` to override the location. It uses adapter-specific prompts (not the proposal-only `src/kizuna/roles/*.md` prompts) and writes only into an explicitly selected, existing project directory. The managed runtime supports local Ollama and LM Studio connections. Invalid runtime mappings fail at startup.
 
 ```sh
-python3 kizuna_opencode.py install --destination /absolute/path/to/project --gateway http://127.0.0.1:11435/v1 --dry-run
-python3 kizuna_opencode.py install --destination /absolute/path/to/project --gateway http://127.0.0.1:11435/v1
-python3 kizuna_opencode.py install --destination /absolute/path/to/project --gateway http://127.0.0.1:11435/v1 --config-file /absolute/path/to/config.json
-python3 kizuna_opencode.py uninstall --destination /absolute/path/to/project
+python -m kizuna.integrations.opencode install --destination /absolute/path/to/project --gateway http://127.0.0.1:11435/v1 --dry-run
+python -m kizuna.integrations.opencode install --destination /absolute/path/to/project --gateway http://127.0.0.1:11435/v1
+python -m kizuna.integrations.opencode install --destination /absolute/path/to/project --gateway http://127.0.0.1:11435/v1 --config-file /absolute/path/to/config.json
+python -m kizuna.integrations.opencode uninstall --destination /absolute/path/to/project
 ```
 
 Start and manage the gateway separately only when authorized; the installer does not start a service or manage models. Existing OpenCode project configurations cause a collision and are never overwritten; consequently there is nothing to back up. Uninstall removes an unchanged generated configuration and its receipt only. Edited or missing files cause refusal. The receipt is an accidental-change check, not authentication against a hostile local process. Avoid concurrent edits/installations and use a trusted directory. Inherited parent/global OpenCode settings, plugins and environment can affect behavior: use a clean isolated home and project when verifying, inspect effective settings, and do not rely on the generated config as a security boundary.
@@ -19,7 +19,7 @@ The coordinator delegates; architect, QA, and docs inspect and report; developer
 
 The opt-in test uses actual OpenCode, CLI-generated canonical config, and the real gateway with scripted fake Ollama and non-default model IDs and contexts. It verifies native delegation, role tools, fixture reads and edits, and both MCP tool calls including their role-specific exposure. No real inference or residency is tested.
 
-Run the isolated macOS test with `KIZUNA_OPENCODE_E2E=1 PYTHONDONTWRITEBYTECODE=1 TMPDIR="$HOME/.hermes/cache/scratch" python3 -m unittest discover -s tests -p 'test_opencode*e2e.py' -v`. It pins `/opt/homebrew/bin/opencode` and requires version 2.5.1 and `sandbox-exec`.
+Run the isolated macOS test with `KIZUNA_OPENCODE_E2E=1 PYTHONDONTWRITEBYTECODE=1 TMPDIR="$HOME/.hermes/cache/scratch" python -m unittest discover -s tests -p 'test_opencode*e2e.py' -v`. It pins `/opt/homebrew/bin/opencode` and requires version 2.5.1 and `sandbox-exec`.
 
 ## Operator-approved MCP bridge (opt in)
 
@@ -43,7 +43,7 @@ Create two trusted JSON files **outside** the workspace. The manifest uses the `
 The operator independently reviews the complete command, test code, preimage hash, and diff. This example hash and diff are placeholders, not an approval. Each patch targets one existing UTF-8 Markdown file; the bridge validates the entire policy and previews each patch at startup, and snapshots the manifest and diffs in memory. Preimage checking makes a patch normally one-shot; a stale patch prevents startup, so remove/update it in a newly reviewed policy before restarting. Calling an unapproved identifier or passing extra arguments fails. Manifest and policy may not reside in the workspace. The installed destination must equal the policy workspace.
 
 ```sh
-python3 kizuna_opencode.py install --destination /absolute/project --gateway http://127.0.0.1:11435/v1 --mcp-policy /absolute/operator/policy.json --dry-run
+python -m kizuna.integrations.opencode install --destination /absolute/project --gateway http://127.0.0.1:11435/v1 --mcp-policy /absolute/operator/policy.json --dry-run
 # Repeat without --dry-run only after review.
 ```
 
@@ -53,6 +53,6 @@ MCP QA runs the exact approved argv (the executable must be absolute) under macO
 
 Stdout and stderr are drained concurrently to in-memory tails of at most 16,384 raw bytes each, decoded as UTF-8 with replacement; encoded returned text can exceed that byte count. Truncation flags indicate discarded output. Timeout kills the process group and reports 124; setup errors report 125. Inherited pipes are drained only while immediately readable and no later than the deadline; surviving descendants' output may be omitted. The runner attempts to kill the original process group even on normal exit, but detached descendants can survive and keep scratch open. Sandbox restrictions still apply to descendants, but this is not a process, CPU, memory, or scratch-size limit. Other `agentctl.run_check` callers are not sandboxed.
 
-The optional bridge registers two local stdio tools, `kizuna_qa_run` (`check`) and `kizuna_docs_apply` (`patch_id`). Only QA and docs respectively receive explicit permission. MCP permissions and prompts are not independently enforced by the server: any client able to launch it with that policy can invoke either tool. The bridge and documentation tool run unsandboxed; Markdown writes have best-effort race checks, not atomic protection against hostile concurrent writers, and may not preserve metadata beyond mode bits. Policy and manifest are trusted operator inputs, not authentication: another same-user process can alter them, bridge code, executables, workspace or config before startup. Snapshotting only fixes policy data for a running process. Inherited OpenCode settings and plugins may grant additional capabilities.
+The optional bridge registers two local stdio tools, `kizuna_qa_run` (`check`) and `kizuna_docs_apply` (`patch_id`). New OpenCode configurations run the installed MCP module in isolated Python mode with the interpreter used to install the adapter. Only QA and docs respectively receive explicit permission. Any client able to launch the bridge with the policy can invoke either tool. The bridge and documentation tool run unsandboxed. Markdown writes use best-effort race checks and may preserve only mode bits. Treat the policy and manifest as operator inputs. Another same-user process can alter them, bridge code, executables, workspace, or config before startup. Snapshotting fixes policy data for a running process. Inherited OpenCode settings and plugins may grant additional capabilities.
 
 The QA sandbox is **not confidentiality isolation**: reads outside the operator's home are broadly permitted, workspace reads are permitted, and output returns to the model. Secrets in those locations can leak through output; approved programs can also spawn processes. Sandbox-exec is macOS-specific and does not protect against the invoking user, root, kernel vulnerabilities, or unsandboxed processes. Use a trusted, quiescent disposable workspace, review all executable and test code, and use independent isolation for hostile code or sensitive data.

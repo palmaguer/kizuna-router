@@ -9,8 +9,9 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from kizuna_router.runtime.controller import Controller, Failure, Model
-from kizuna_router.runtime.ollama import Ollama
+from kizuna.runtime.backend import Failure, Model
+from kizuna.runtime.controller import Controller
+from kizuna.backends.ollama import Ollama
 
 
 class FakeOllama(BaseHTTPRequestHandler):
@@ -74,7 +75,7 @@ class FakeOllama(BaseHTTPRequestHandler):
 
 class GatewayTests(unittest.TestCase):
     def setUp(self):
-        from kizuna_router.gateway import server as kizuna_gateway
+        from kizuna.gateway import server as kizuna_gateway
         self.temp = tempfile.TemporaryDirectory()
         self.upstream = ThreadingHTTPServer(('127.0.0.1', 0), FakeOllama)
         self.upstream.paths = []
@@ -174,7 +175,7 @@ class GatewayTests(unittest.TestCase):
         def late_release(seconds):
             lease.__exit__(None, None, None)
             real_sleep(0.15)
-        with patch('kizuna_router.gateway.server.time.sleep', side_effect=late_release):
+        with patch('kizuna.gateway.server.time.sleep', side_effect=late_release):
             status, body = self.post(self.request())
         self.assertEqual(status, 503)
         self.assertEqual(body['error']['code'], 'gateway_busy')
@@ -249,7 +250,7 @@ class GatewayTests(unittest.TestCase):
     def test_cli_exposes_bounded_queue_settings(self):
         import subprocess
         import sys
-        result = subprocess.run([sys.executable, 'kizuna_gateway.py', '--help'],
+        result = subprocess.run([sys.executable, '-m', 'kizuna.gateway.server', '--help'],
                                 capture_output=True, text=True, check=True)
         self.assertIn('--queue-seconds', result.stdout)
         self.assertIn('--max-waiters', result.stdout)
@@ -544,13 +545,13 @@ class GatewayTests(unittest.TestCase):
         self.assertTrue(self.controller.marker('heavy').exists())
 
     def test_remote_upstream_is_rejected(self):
-        from kizuna_router.gateway import server as kizuna_gateway
+        from kizuna.gateway import server as kizuna_gateway
         self.controller.api.base = 'http://192.0.2.1:11434'
         with self.assertRaises(ValueError):
             kizuna_gateway.Gateway(('127.0.0.1', 0), self.controller)
 
     def test_local_only_and_strict_payload(self):
-        from kizuna_router.gateway import server as kizuna_gateway
+        from kizuna.gateway import server as kizuna_gateway
         with self.assertRaises(ValueError):
             kizuna_gateway.Gateway(('0.0.0.0', 0), self.controller)
         for payload in (self.request(keep_alive=0), self.request(model='heavy'),
