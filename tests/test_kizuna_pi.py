@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 from kizuna.cli.main import main
 from kizuna.gateway import server as gateway
-from kizuna.integrations import pi
+from kizuna.integrations import session
 
 from test_lmstudio import FakeLMStudio, LIGHT, NEW, OLD
 
@@ -51,7 +51,7 @@ class PiLauncherTests(unittest.TestCase):
 
                 def run_pi(command, *, env):
                     self.assertEqual(command[0], '/test/bin/pi')
-                    self.assertEqual(command[3:], ['--offline', '--no-session', '--models', 'kizuna/*',
+                    self.assertEqual(command[3:], ['--offline', '--no-session',
                                                    '--provider', 'kizuna', '--model', LIGHT])
                     self.assertNotIn('LM_API_TOKEN', env)
                     agent_dir = Path(command[2])
@@ -80,8 +80,8 @@ class PiLauncherTests(unittest.TestCase):
                     with patch.dict(os.environ, {'XDG_CONFIG_HOME': str(config_home),
                                                 'LM_API_TOKEN': 'fixture-token'}), \
                             patch.object(gateway, 'STATE', root / 'state'), \
-                            patch.object(pi.shutil, 'which', return_value='/test/bin/pi'), \
-                            patch.object(pi.subprocess, 'run', side_effect=run_pi):
+                            patch.object(session.shutil, 'which', return_value='/test/bin/pi'), \
+                            patch.object(session.subprocess, 'run', side_effect=run_pi):
                         self.assertEqual(main(['pi']), 7)
                 finally:
                     backend.shutdown()
@@ -97,8 +97,8 @@ class PiLauncherTests(unittest.TestCase):
                     socket.create_connection(('127.0.0.1', launched['port']), timeout=1)
 
     def test_missing_pi_does_not_start_gateway(self):
-        with patch.object(pi, 'load_runtime_settings'), \
-                patch.object(pi.shutil, 'which', return_value=None), \
-                patch.object(pi, 'configured_gateway') as gateway_factory:
+        with patch.object(session, 'load_runtime_settings'), \
+                patch.object(session.shutil, 'which', return_value=None), \
+                patch.object(session, 'configured_gateway') as gateway_factory:
             self.assertEqual(main(['pi']), 1)
             gateway_factory.assert_not_called()

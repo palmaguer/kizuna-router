@@ -15,6 +15,8 @@ import tempfile
 from urllib.parse import urlsplit
 
 from kizuna.config.runtime import load_runtime_config
+from kizuna.gateway.anthropic import Server as AnthropicBridge
+from kizuna.integrations.session import launch, serving
 
 
 def generate(config_file, bridge):
@@ -30,6 +32,10 @@ def generate(config_file, bridge):
     if not valid:
         raise ValueError('bridge must be a numeric IPv4 loopback HTTP origin with an explicit non-Ollama port')
     _, models, roles = load_runtime_config(config_file)
+    return _agent_config(models, roles, bridge)
+
+
+def _agent_config(models, roles, bridge):
     agents = {}
     for role in ('architect', 'developer', 'qa', 'docs'):
         instruction = ('Implement only authorized changes; request approval. Preserve unrelated changes.'
@@ -94,10 +100,7 @@ def uninstall(destination):
         (dest / name).unlink()
 
 
-def run(destination, workspace, executable, prompt, no_cache=False):
-    if not no_cache:
-        raise ValueError('explicit --claude-code-no-cache acknowledgement required')
-    data = _installed(destination)
+def _command(data, workspace, executable, home):
     workspace = Path(workspace)
     executable = Path(executable)
     if not workspace.is_absolute() or not workspace.is_dir() or not executable.is_absolute() or not executable.is_file():
@@ -108,22 +111,52 @@ def run(destination, workspace, executable, prompt, no_cache=False):
     port = urlsplit(data['bridge']).port
     # Restrict every subprocess to the selected bridge port; local identity is not authenticated.
     profile = '(version 1) (allow default) (deny network-outbound) (deny mach-lookup (global-name "com.apple.securityd")) (allow network-outbound (remote tcp "localhost:%d"))' % port
+    env = {'PATH': '/usr/bin:/bin:/usr/sbin:/sbin', 'HOME': str(home), 'TMPDIR': str(home),
+           'ANTHROPIC_BASE_URL': data['bridge'], 'ANTHROPIC_API_KEY': 'local-not-a-credential',
+           'MAX_THINKING_TOKENS': '0', 'CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS': '1',
+           'CLAUDE_CODE_EFFORT_LEVEL': 'auto', 'CLAUDE_CODE_MAX_CONTEXT_TOKENS': str(data['context']),
+           'DISABLE_TELEMETRY': '1', 'DISABLE_ERROR_REPORTING': '1',
+           'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC': '1', 'NO_PROXY': '127.0.0.1,localhost,::1',
+           'HTTP_PROXY': 'http://127.0.0.1:1', 'HTTPS_PROXY': 'http://127.0.0.1:1',
+           'ALL_PROXY': 'http://127.0.0.1:1'}
+    cmd = [str(sandbox), '-p', profile, str(executable), '--restricted', '--strict-mcp-config',
+           '--tools', 'Agent,Read', '--allowedTools', 'Read', '--permission-mode', 'dontAsk',
+           '--model', data['model'], '--agents', json.dumps(data['agents'])]
+    return cmd, env
+
+
+def run(destination, workspace, executable, prompt, no_cache=False):
+    if not no_cache:
+        raise ValueError('explicit --claude-code-no-cache acknowledgement required')
+    data = _installed(destination)
     with tempfile.TemporaryDirectory(prefix='kizuna-claude-home-') as home:
-        env = {'PATH': '/usr/bin:/bin:/usr/sbin:/sbin', 'HOME': home, 'TMPDIR': home,
-               'ANTHROPIC_BASE_URL': data['bridge'], 'ANTHROPIC_API_KEY': 'local-not-a-credential',
-               'MAX_THINKING_TOKENS': '0', 'CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS': '1',
-               'CLAUDE_CODE_EFFORT_LEVEL': 'auto', 'CLAUDE_CODE_MAX_CONTEXT_TOKENS': str(data['context']),
-               'DISABLE_TELEMETRY': '1', 'DISABLE_ERROR_REPORTING': '1',
-               'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC': '1', 'NO_PROXY': '127.0.0.1,localhost,::1',
-               'HTTP_PROXY': 'http://127.0.0.1:1', 'HTTPS_PROXY': 'http://127.0.0.1:1', 'ALL_PROXY': 'http://127.0.0.1:1'}
-        tools = 'Agent,Read'
-        allowed = 'Read'
-        cmd = [str(sandbox), '-p', profile, str(executable), '--restricted', '--strict-mcp-config',
-               '--tools', tools, '--allowedTools', allowed, '--permission-mode', 'dontAsk',
-               '--no-session-persistence', '--model', data['model'], '--agents', json.dumps(data['agents']),
-               '--max-turns', '10', '-p', prompt]
+        cmd, env = _command(data, workspace, executable, home)
         print('Warning: experimental bridge; no prompt cache; token usage is synthetic. Sandbox restricts network, not filesystem.', file=sys.stderr, flush=True)
-        return subprocess.run(cmd, cwd=str(workspace), env=env).returncode
+        return subprocess.run([*cmd, '--no-session-persistence', '--max-turns', '10', '-p', prompt],
+                              cwd=str(workspace), env=env).returncode
+
+
+def prepare(executable, directory, base_url, runtime, env, stack):
+    bridge = stack.enter_context(serving(AnthropicBridge(('127.0.0.1', 0), base_url,
+                                                         claude_code_no_cache=True)))
+    models, roles = runtime
+    origin = f'http://127.0.0.1:{bridge.server_port}'
+    data = _agent_config(models, roles, origin)
+    data['context'] = min(models[role].context for role in roles.values())
+    command, isolated_env = _command(data, Path.cwd(), Path(executable).absolute(), directory)
+    # Claude Code accepts the gateway bearer token without an interactive API-key approval.
+    isolated_env['ANTHROPIC_AUTH_TOKEN'] = isolated_env.pop('ANTHROPIC_API_KEY')
+    for name in ('PATH', 'TERM', 'COLORTERM', 'LANG', 'LC_ALL'):
+        if name in env:
+            isolated_env[name] = env[name]
+    command += ['--system-prompt',
+                'You are the Kizuna coordinator. Inspect files with Read and delegate to the configured '
+                'specialists when useful. Explain your findings and respect the user’s scope.']
+    return command, isolated_env
+
+
+def session(argv=None):
+    return launch('claude', prepare, argv)
 
 
 def main(argv=None):

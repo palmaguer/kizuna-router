@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Explicit, opt-in facade for Kizuna's existing configuration tools."""
+"""Command-line entry point for Kizuna."""
 import os
 import sys
 from importlib import import_module
 
-HELP = '''Kizuna — explicit, opt-in local configuration
+HELP = '''Kizuna — local model orchestration
 
 Usage:
   kizuna connect [options]             Discover and assign local models and a fallback
@@ -12,18 +12,27 @@ Usage:
   kizuna init [setup options]           Create a new runtime config (never overwrite)
   kizuna models [discovery options]     Discover model IDs; capabilities are unknown
   kizuna config show|set-role [options] Inspect or update an existing runtime config
-  kizuna pi [--config-file PATH]        Start a local gateway and open Pi
-  kizuna install opencode|codex|claude [options]
-  kizuna uninstall opencode|codex|claude [options]
+  kizuna status [options]              Inspect configured and resident models
+  kizuna switch PROFILE [options]      Prepare a model by profile or role
+  kizuna run ROLE [options]            Run a task against the model assigned to a role
+  kizuna dispatch REPORT [options]     Execute an approved coordinator handoff
+  kizuna qa CHECK [options]            Run a named check from a trusted manifest
+  kizuna recover --confirm-idle        Clear interrupted-operation guards
+  kizuna gateway [options]             Start the loopback model gateway
+  kizuna opencode|codex|claude|pi         Start a local gateway in selected agent
+  kizuna install opencode|codex|claude|pi [options]
+  kizuna uninstall opencode|codex|claude|pi [options]
 
-Run any command with --help for its exact options. Explicit file and destination
-paths must be absolute. OpenCode installs project-local files; Codex installs
-an isolated client home and requires the pinned catalog. Only the Pi command
-starts a gateway and enables managed model switching. Claude Code's launcher is read-only; generic
-OpenAI/Anthropic APIs have no native client installer.
+Run any command with --help for its exact options. Configuration and installer
+commands require absolute config and destination paths. The gateway supports
+--allow-unload for managed model switching. Agent launchers enable managed
+switching for their sessions. OpenCode installs project-local files. Codex installs
+an isolated client home and requires the pinned catalog.
 Remote discovery/configuration requires the underlying explicit --allow-remote.
 '''
 PATH_OPTIONS = {'--config', '--config-file', '--destination', '--mcp-policy', '--template-catalog'}
+RUNTIME_COMMANDS = {'status', 'switch', 'run', 'dispatch', 'qa', 'recover'}
+CLIENTS = ('opencode', 'codex', 'claude', 'pi')
 
 
 def main(argv=None):
@@ -32,6 +41,10 @@ def main(argv=None):
         print(HELP, end='')
         return 0
     command = args.pop(0)
+    if command in RUNTIME_COMMANDS:
+        return import_module('kizuna.cli.agentctl').main([command, *args], prog='kizuna')
+    if command == 'gateway':
+        return import_module('kizuna.gateway.server').main(args, prog='kizuna gateway')
     prefix = []
     if command in ('init', 'models'):
         module = 'kizuna.config.commands'
@@ -39,8 +52,8 @@ def main(argv=None):
     elif command in ('connect', 'refresh'):
         module = 'kizuna.config.commands'
         prefix = [command]
-    elif command == 'pi':
-        module = 'kizuna.integrations.pi'
+    elif command in CLIENTS:
+        module = 'kizuna.integrations.' + command
     elif command == 'config':
         module = 'kizuna.config.commands'
         if not args or args[0] in ('-h', '--help'):
@@ -51,10 +64,11 @@ def main(argv=None):
             return 2
     elif command in ('install', 'uninstall'):
         if not args or args[0] in ('-h', '--help'):
-            print('Usage: kizuna %s opencode|codex|claude [options]\nUse kizuna %s CLIENT --help for options.' % (command, command))
+            print('Usage: kizuna %s %s [options]\nUse kizuna %s CLIENT --help for options.' %
+                  (command, '|'.join(CLIENTS), command))
             return 0
         client = args.pop(0)
-        if client not in ('opencode', 'codex', 'claude'):
+        if client not in CLIENTS:
             print('Unsupported client: %s. Generic APIs are manual only.' % client, file=sys.stderr)
             return 2
         module = 'kizuna.integrations.' + client
@@ -74,7 +88,10 @@ def main(argv=None):
             if not value or not os.path.isabs(value):
                 print('%s requires an explicit absolute path' % option, file=sys.stderr)
                 return 2
-    return import_module(module).main([*prefix, *args])
+    integration = import_module(module)
+    if command in CLIENTS:
+        return integration.session(args)
+    return integration.main([*prefix, *args])
 
 
 if __name__ == '__main__':

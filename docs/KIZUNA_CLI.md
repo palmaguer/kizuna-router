@@ -1,6 +1,6 @@
 # Kizuna CLI (experimental)
 
-After [installing Kizuna](../README.md#install), run `kizuna --help`, `kizuna init --help`, `kizuna models --help`, `kizuna config show --help`, `kizuna config set-role --help`, or `kizuna install CLIENT --help` and `kizuna uninstall CLIENT --help` for `opencode`, `codex`, or `claude`. Explicit paths to files and destinations must be absolute. The command dispatches to the corresponding module with the original arguments.
+After [installing Kizuna](../README.md#install), run `kizuna --help` or `kizuna COMMAND --help`. Configuration and installer commands require absolute paths for explicit configuration files and destinations.
 
 ## Configure
 
@@ -57,17 +57,62 @@ kizuna config set-role --config /absolute/path/runtime.json --role developer --p
 
 Choose actual model IDs, context lengths, weights and role assignments for all five roles. `init` refuses to overwrite any existing config. Drop `--dry-run` to apply a reviewed role change. Interactive initialization may query the specified provider for model IDs; remote endpoints require explicit `--allow-remote`. Provider registration is not proof of compatibility: managed residency is available for Ollama and LM Studio. Generic OpenAI and Anthropic discovery only lists models.
 
-## Pi
+## Runtime commands
 
-With Pi installed and your configured backend running, open the agent from your project directory.
+Manage models, tasks, and the gateway through the same `kizuna` executable.
+
+| Checkout command | Installed command |
+| --- | --- |
+| `./agentctl status` or `./model-switch status` | `kizuna status` |
+| `./model-switch developer` or `./agentctl switch developer` | `kizuna switch developer` |
+| `./agentctl run ROLE --input TASK` | `kizuna run ROLE --input TASK` |
+| `./agentctl dispatch REPORT --approve ACTION` | `kizuna dispatch REPORT --approve ACTION` |
+| `./agentctl qa CHECK --workspace DIR --manifest FILE` | `kizuna qa CHECK --workspace DIR --manifest FILE` |
+| `./agentctl recover --confirm-idle` | `kizuna recover --confirm-idle` |
+| `python3 ./kizuna_gateway.py` | `kizuna gateway` |
+
+Use `--config-file PATH` with the gateway or model commands to override the saved runtime configuration. QA takes its own manifest.
+
+## Agent sessions
+
+With your chosen client installed on `PATH` and Ollama or LM Studio running, open a session from your project directory.
 
 ```sh
+kizuna opencode
+kizuna codex
+kizuna claude
 kizuna pi
 ```
 
-The launcher selects the configured coordinator and starts a loopback gateway for the session. Use `/model` in Pi to select another configured model. Managed switching is enabled, so start the command while other backend clients are idle. The gateway, temporary Pi configuration, and session end when you exit Pi. Use `--config-file PATH` to select another runtime configuration. [Pi examples](../examples/pi/README.md)
+Each launcher opens a loopback gateway on a free port, generates temporary client settings from the configured models and roles, and selects the coordinator. Managed switching can replace a resident heavy model while keeping the coordinator loaded. Exiting the client closes the gateway and removes the generated settings. Pass `--config-file PATH` to use a different runtime profile.
 
-## OpenCode
+- **OpenCode** uses the configured roles as agents and starts with the coordinator.
+- **Codex** uses a local Responses bridge and starts in read-only mode with `--no-daemon`. Use a Codex CLI that supports that flag and includes `gpt-5.5` in its `debug models --bundled` catalog. [Codex developer commands](https://learn.chatgpt.com/docs/developer-commands?surface=cli)
+- **Claude Code** uses a local Anthropic bridge with prompt caching disabled. It requires macOS `sandbox-exec` to restrict network access to the bridge. The temporary client home triggers Claude's setup and workspace trust prompts. Claude Code 2.1.345 accepted 32,768 tokens in a smoke test and rejected 4,096 and 8,192. For models that support 32,768 tokens, set that context when creating the runtime profile with `kizuna connect --interactive --context 32768`. [Claude Code adapter](CLAUDE_ADAPTER.md)
+- **Pi** offers the configured models in `/model`. [Pi examples](../examples/pi/README.md)
+
+## Persistent integrations
+
+Use `kizuna install AGENT` to write reusable configuration for a gateway you run separately. Use `kizuna uninstall AGENT` to remove the generated files. Each installer accepts `--dry-run`.
+
+### Pi
+
+Create a dedicated directory for Pi and point the installer at the gateway's `/v1` URL. Run these commands with the same runtime profile.
+
+```sh
+mkdir -p "$HOME/.kizuna-pi"
+kizuna install pi --destination "$HOME/.kizuna-pi" --gateway http://127.0.0.1:12435/v1
+kizuna gateway --port 12435 --allow-unload
+```
+
+From your project in a second terminal, use the dedicated agent directory. After closing Pi, run the uninstall command to remove the generated model catalog and settings.
+
+```sh
+pi --agent-dir "$HOME/.kizuna-pi"
+kizuna uninstall pi --destination "$HOME/.kizuna-pi"
+```
+
+### OpenCode
 
 Use a trusted existing project directory with no existing OpenCode configuration:
 
@@ -77,9 +122,9 @@ kizuna install opencode --destination /absolute/path/project --gateway http://12
 kizuna uninstall opencode --destination /absolute/path/project
 ```
 
-Separately manage the gateway, e.g. `kizuna-gateway --port 12435 --config-file /absolute/path/runtime.json`. It does not automatically switch models without explicit `--allow-unload`; only enable that after confirming other clients are idle. See `OPENCODE_ADAPTER.md` for residency, optional MCP, isolation and inherited-settings limitations.
+Separately manage the gateway, e.g. `kizuna gateway --port 12435 --config-file /absolute/path/runtime.json`. It does not automatically switch models without explicit `--allow-unload`; only enable that after confirming other clients are idle. See `OPENCODE_ADAPTER.md` for residency, optional MCP, isolation and inherited-settings limitations.
 
-## Codex
+### Codex
 
 Codex 0.177.4 requires an existing **empty isolated directory** and the exact pinned official catalog, not the global Codex home. Obtain the catalog as described in `CODEX_ADAPTER.md` and verify the installer's pinned hash:
 
@@ -91,7 +136,7 @@ kizuna uninstall codex --destination /absolute/path/empty-codex-home
 
 The separately managed Responses bridge needs the gateway: `python -m kizuna.gateway.responses --gateway http://127.0.0.1:12435/v1 --port 11436`. Run Codex with `CODEX_HOME=/absolute/path/empty-codex-home codex exec --sandbox read-only 'Your task'`. Consult `CODEX_ADAPTER.md` for bridge limitations and model behavior.
 
-## Claude Code
+### Claude Code
 
 Install into a dedicated empty directory; the launcher currently provides read-only inspection, not autonomous editing or QA:
 
@@ -103,4 +148,4 @@ kizuna uninstall claude --destination /absolute/path/empty-claude-adapter
 
 The experimental bridge and gateway must be started separately. See `CLAUDE_ADAPTER.md` for launch steps, required no-cache acknowledgement and safety limits. The installed launcher has not yet been verified with a real Claude Code session.
 
-All uninstallers refuse to remove changed generated files. Loopback is not authentication; verify listeners and use trusted local environments. Model tools and permissions are not a substitute for OS isolation. Generic APIs have no native installer. None of these commands automatically set up, run or verify a full agent workflow.
+All uninstallers refuse to remove changed generated files. Keep the loopback listeners in a trusted local environment and use OS isolation when evaluating model tools and permissions.

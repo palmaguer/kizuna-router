@@ -7,9 +7,12 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+import subprocess
 from urllib.parse import urlsplit
 
 from kizuna.config.runtime import load_runtime_config
+from kizuna.gateway.responses import Server as ResponsesBridge
+from kizuna.integrations.session import launch, serving
 
 ROLES = ('architect', 'developer', 'qa', 'docs')
 RECEIPT = '.kizuna-codex-receipt.json'
@@ -52,8 +55,14 @@ def generate(destination, endpoint, config_file, template_file):
     raw = Path(template_file).read_bytes()
     if hashlib.sha256(raw).hexdigest() != TEMPLATE_SHA256:
         raise ValueError('template hash does not match Codex 0.177.4 catalog')
-    template = json.loads(raw)
-    candidates = [m for m in template['models'] if m.get('slug') == 'gpt-5.5']
+    return _catalog_files(destination, endpoint, models, roles, json.loads(raw))
+
+
+def _catalog_files(destination, endpoint, models, roles, template):
+    rows = template.get('models') if isinstance(template, dict) else None
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise ValueError('invalid Codex model catalog')
+    candidates = [m for m in rows if m.get('slug') == 'gpt-5.5']
     if len(candidates) != 1:
         raise ValueError('catalog must contain exactly one gpt-5.5 template')
     source = candidates[0]
@@ -92,6 +101,30 @@ def generate(destination, endpoint, config_file, template_file):
                                  'sandbox_mode = "read-only"\n'
                                  'developer_instructions = ' + _string(instruction) + '\n').encode()
     return files
+
+
+def prepare(executable, directory, base_url, runtime, env, stack):
+    env = {key: value for key, value in env.items()
+           if not key.startswith(('CODEX_', 'OPENAI_', 'CHATGPT_'))}
+    env.update(CODEX_HOME=str(directory))
+    try:
+        result = subprocess.run([executable, 'debug', 'models', '--bundled'],
+                                cwd=directory, env=env, capture_output=True, check=True, timeout=15)
+    except subprocess.CalledProcessError as exc:
+        raise ValueError('this Codex session requires a CLI with codex debug models --bundled') from exc
+    catalog = json.loads(result.stdout)
+    bridge = stack.enter_context(serving(ResponsesBridge(('127.0.0.1', 0), base_url)))
+    endpoint = f'http://127.0.0.1:{bridge.server_port}/v1'
+    models, roles = runtime
+    for name, raw in _catalog_files(directory, endpoint, models, roles, catalog).items():
+        (directory / name).write_bytes(raw)
+    return [executable, '--no-daemon', '--disable', 'plugins',
+            '--model', models[roles['coordinator']].tag, '--sandbox', 'read-only',
+            '--ask-for-approval', 'on-request'], env
+
+
+def session(argv=None):
+    return launch('codex', prepare, argv)
 
 
 def _directory(destination):

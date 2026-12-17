@@ -1,6 +1,6 @@
 """Cooperative inference lease; not an OpenCode integration or sandbox.
 
-Callers must use the same Controller state directory as model-switch and must
+Callers must use the same Controller state directory as kizuna switch and must
 hold the context for the complete request, including streaming and validation.
 Direct runtime clients can bypass these locks.
 """

@@ -2,7 +2,7 @@
 
 The controller consumes installed identities via tags() and resident identities
 and contexts via resident(). It owns the switching sequence and calls
-set_resident() for a single model at a time. A backend's chat() serves direct agentctl calls.
+set_resident() for a single model at a time. A backend's chat() serves kizuna run and dispatch.
 For the gateway, complete() returns the reply, OpenAI tool calls, and finish
 reason, while stream() emits OpenAI deltas and returns the final usage and
 finish reason for the same residency checks.

@@ -3,7 +3,7 @@
 
 QA executes arbitrary code, including code able to modify files or use networks.
 Review and control the manifest and test suite before acknowledging effects.
-agentctl returns UTF-8 replacement-decoded output tails, not unlimited raw output.
+kizuna qa returns UTF-8 replacement-decoded output tails, not unlimited raw output.
 
 Operator usage (do not expose this executable as an OpenCode model tool):
   python -m kizuna.workflows.operator qa --workspace DIR --manifest TRUSTED.json --check NAME --ack-test-effects

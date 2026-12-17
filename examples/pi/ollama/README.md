@@ -4,7 +4,7 @@ With the local Ollama server running, check that `qwen3.5:9b` is installed and i
 
 ```sh
 kizuna models --provider ollama --endpoint http://127.0.0.1:11434
-agentctl status --config-file examples/pi/ollama/runtime.json
+kizuna status --config-file examples/pi/ollama/runtime.json
 # If the tag is missing, run ollama pull qwen3.5:9b first.
 kizuna pi --config-file "$PWD/examples/pi/ollama/runtime.json"
 ```

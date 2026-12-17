@@ -7,7 +7,7 @@ From the repository root, inspect the inventory and launch Pi.
 ```sh
 # Start the LM Studio server in the Developer tab if needed.
 kizuna models --provider lmstudio --endpoint http://127.0.0.1:1234
-agentctl status --config-file examples/pi/lmstudio/runtime.json
+kizuna status --config-file examples/pi/lmstudio/runtime.json
 kizuna pi --config-file "$PWD/examples/pi/lmstudio/runtime.json"
 ```
 

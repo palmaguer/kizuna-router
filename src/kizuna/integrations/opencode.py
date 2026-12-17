@@ -10,6 +10,7 @@ import sys
 from urllib.parse import urlsplit
 
 from kizuna.config.runtime import load_runtime_config
+from kizuna.integrations.session import launch
 
 ROLES = ('coordinator', 'architect', 'developer', 'qa', 'docs')
 CONFIG = 'opencode.json'
@@ -25,6 +26,12 @@ PROMPTS = {
 
 
 def generate(endpoint, config_file=None):
+    _validate_endpoint(endpoint)
+    _, models, roles = load_runtime_config(config_file)
+    return _config(endpoint, models, roles)
+
+
+def _validate_endpoint(endpoint):
     url = urlsplit(endpoint)
     try:
         local = ipaddress.ip_address(url.hostname).is_loopback
@@ -35,12 +42,15 @@ def generate(endpoint, config_file=None):
             or url.username is not None or url.password is not None or url.path != '/v1'
             or url.query or url.fragment):
         raise ValueError('gateway must be an explicit IPv4 loopback HTTP /v1 URL, not Ollama')
-    _, models, roles = load_runtime_config(config_file)
-    available = {}
+
+
+def _config(endpoint, models, roles):
+    available = {model.tag: {'name': model.tag, 'limit': {'context': model.context,
+                                                        'output': max(1, min(4096, model.context // 4))}}
+                 for model in models.values()}
     agents = {'general': {'disable': True}, 'explore': {'disable': True}}
     for role in ROLES:
         model = models[roles[role]]
-        available[model.tag] = {'name': model.tag, 'limit': {'context': model.context, 'output': min(4096, model.context // 4)}}
         permission = {'*': 'deny', 'read': 'allow', 'glob': 'allow', 'grep': 'allow',
                       'bash': 'deny', 'edit': 'allow' if role == 'developer' else 'deny',
                       'task': 'allow' if role == 'coordinator' else 'deny'}
@@ -51,6 +61,24 @@ def generate(endpoint, config_file=None):
             'provider': {'kizuna': {'npm': '@ai-sdk/openai-compatible', 'name': 'Kizuna guarded gateway',
                                     'options': {'baseURL': endpoint, 'apiKey': 'local-no-secret'}, 'models': available}},
             'model': agents['coordinator']['model'], 'agent': agents}
+
+
+def prepare(executable, directory, base_url, runtime, env, stack):
+    config = _config(base_url, *runtime)
+    config['default_agent'] = 'coordinator'
+    path = directory / CONFIG
+    path.write_text(json.dumps(config, indent=2) + '\n', encoding='utf-8')
+    env = {key: value for key, value in env.items() if not key.startswith('OPENCODE_')}
+    for key in ('CONFIG', 'DATA', 'CACHE', 'STATE'):
+        env[f'XDG_{key}_HOME'] = str(directory / key.lower())
+    env.update(OPENCODE_CONFIG=str(path), OPENCODE_DISABLE_PROJECT_CONFIG='true',
+               OPENCODE_DISABLE_MODELS_FETCH='true', OPENCODE_DISABLE_AUTOUPDATE='true',
+               OPENCODE_DISABLE_CLAUDE_CODE='true')
+    return [executable, '--standalone'], env
+
+
+def session(argv=None):
+    return launch('opencode', prepare, argv)
 
 
 def directory(destination):

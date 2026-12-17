@@ -47,9 +47,9 @@ def add_run_options(parser):
     parser.add_argument('--no-think', action='store_true', help='explicitly disable thinking for this call')
 
 
-def main(argv=None):
+def main(argv=None, *, prog=None):
     try:
-        parser = argparse.ArgumentParser(description=__doc__)
+        parser = argparse.ArgumentParser(prog=prog, description=__doc__)
         parser.add_argument('--config-file', type=Path, help='override the user runtime configuration')
         subs = parser.add_subparsers(dest='command', required=True)
         status = subs.add_parser('status', help='inspect installed profiles and residents without changing the backend')
@@ -61,7 +61,7 @@ def main(argv=None):
         run.add_argument('--input', type=Path, required=True, help='UTF-8 task file or - for stdin')
         add_run_options(run)
         dispatch = subs.add_parser('dispatch', help='route a coordinator handoff with explicit operator approval')
-        dispatch.add_argument('report', type=Path, help='JSON output from agentctl run coordinator')
+        dispatch.add_argument('report', type=Path, help='JSON output from kizuna run coordinator')
         dispatch.add_argument('--approve', choices=sorted(DISPATCH), required=True)
         add_run_options(dispatch)
         recover = subs.add_parser('recover', help='clear interrupted-operation guards; does not unload anything')
@@ -120,18 +120,11 @@ def main(argv=None):
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return rc
     except (Failure, OSError, ValueError, TypeError, KeyError) as exc:
-        print(f'agentctl: {exc}', file=sys.stderr)
+        print(f'{prog or "agentctl"}: {exc}', file=sys.stderr)
         return 1
     except KeyboardInterrupt:
-        print('agentctl: interrupted; check status before retrying', file=sys.stderr)
+        print(f'{prog or "agentctl"}: interrupted; check status before retrying', file=sys.stderr)
         return 130
-
-
-def model_switch(argv=None):
-    args = list(sys.argv[1:] if argv is None else argv)
-    if args and args[0] == 'status':
-        return main(args)
-    return main(['switch', *args])
 
 
 if __name__ == '__main__':

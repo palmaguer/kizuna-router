@@ -338,8 +338,8 @@ def configured_gateway(settings, port=11435, *, queue_seconds=QUEUE_SECONDS,
                    allow_unload, fallback=fallback)
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(argv=None, *, prog=None):
+    parser = argparse.ArgumentParser(prog=prog, description=__doc__)
     parser.add_argument('--port', type=int, default=11435)
     parser.add_argument('--queue-seconds', type=float, default=QUEUE_SECONDS,
                         help='maximum admission and lock wait in seconds (0 < seconds <= 60)')
@@ -355,7 +355,7 @@ def main(argv=None):
     except KeyboardInterrupt:
         return 0
     except (Failure, OSError, ValueError) as exc:
-        print('kizuna-gateway: {}'.format(exc), file=sys.stderr)
+        print(f'{prog or "kizuna-gateway"}: {exc}', file=sys.stderr)
         return 1
     return 0
 

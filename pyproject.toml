@@ -5,15 +5,12 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "kizuna-router"
 version = "0.1.0"
-description = "Local model orchestration for Ollama and LM Studio"
+description = "Local model orchestration for your inference engine"
 readme = "README.md"
 requires-python = ">=3.9"
 
 [project.scripts]
 kizuna = "kizuna.cli.main:main"
-agentctl = "kizuna.cli.agentctl:main"
-model-switch = "kizuna.cli.agentctl:model_switch"
-kizuna-gateway = "kizuna.gateway.server:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

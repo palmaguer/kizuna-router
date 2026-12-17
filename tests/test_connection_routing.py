@@ -11,6 +11,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
+from kizuna.cli.main import main as kizuna_main
 from kizuna.gateway import anthropic as kizuna_anthropic
 from kizuna.gateway import server as kizuna_gateway
 from kizuna.gateway import responses as kizuna_responses
@@ -73,8 +74,8 @@ class ConnectionRoutingTests(unittest.TestCase):
         config_args = [] if default_config else ['--config-file', str(self.config)]
         with patch.object(kizuna_gateway, 'Gateway', Capture), patch.object(
                 kizuna_gateway, 'STATE', self.config.parent / 'state'):
-            worker = threading.Thread(target=kizuna_gateway.main, daemon=True,
-                                      args=([*config_args, '--port', '0', '--allow-unload'],))
+            worker = threading.Thread(target=kizuna_main, daemon=True,
+                                      args=(['gateway', *config_args, '--port', '0', '--allow-unload'],))
             worker.start()
             self.assertTrue(ready.wait(3), 'gateway did not start')
         server = captured[0]
@@ -97,36 +98,55 @@ class ConnectionRoutingTests(unittest.TestCase):
         runtime = config_home / 'kizuna' / 'runtime.json'
         env = dict(os.environ, HOME=str(self.config.parent), XDG_CONFIG_HOME=str(config_home))
 
-        def run(script, *args, input=None):
-            return subprocess.run([str(BIN / script), *args], cwd=self.config.parent,
+        def run(*args, input=None):
+            return subprocess.run([str(BIN / 'kizuna'), *args], cwd=self.config.parent,
                                   env=env, input=input, text=True, capture_output=True, timeout=10)
 
         answers = ('\nworkstation\n' + self.endpoint + '\nlight:1\nworker:1\nworker:1\n'
                    'light:1\nlight:1\nbackup:1\n')
-        preview = run('kizuna', 'connect', '--interactive', '--dry-run', input=answers)
+        preview = run('connect', '--interactive', '--dry-run', input=answers)
         self.assertEqual(preview.returncode, 0, preview.stderr)
         self.assertFalse(config_home.exists())
-        result = run('kizuna', 'connect', '--interactive', input=answers)
+        result = run('connect', '--interactive', input=answers)
         self.assertEqual(result.returncode, 0, result.stderr)
         original = runtime.read_bytes()
-        duplicate = run('kizuna', 'connect', '--interactive', input=answers)
+        duplicate = run('connect', '--interactive', input=answers)
         self.assertNotEqual(duplicate.returncode, 0)
         self.assertEqual(runtime.read_bytes(), original)
-        shown = run('kizuna', 'config', 'show')
+        shown = run('config', 'show')
         self.assertEqual(shown.returncode, 0, shown.stderr)
         self.assertEqual(json.loads(shown.stdout)['roles']['architect'], 'worker:1')
-        status = run('model-switch', 'status')
+        status = run('status')
         self.assertEqual(status.returncode, 0, status.stderr)
         self.assertEqual(json.loads(status.stdout)['roles']['architect'], 'worker:1')
         with patch.dict(os.environ, {'XDG_CONFIG_HOME': str(config_home)}):
             gateway = self.gateway(default_config=True)
         self.assertEqual(self.chat(gateway, 'worker:1')[0], 200)
-        switched = run('model-switch', 'architect')
+        switched = run('switch', 'architect')
         self.assertEqual(switched.returncode, 0, switched.stderr)
         self.assertEqual(json.loads(switched.stdout)['model'], 'worker:1')
-        role = run('agentctl', 'run', 'architect', '--input', '-', input='Plan a change.')
+        role = run('run', 'architect', '--input', '-', input='Plan a change.')
         self.assertEqual(role.returncode, 0, role.stderr)
         self.assertEqual(json.loads(role.stdout)['content'], 'ok')
+        (self.config.parent / 'handoff.json').write_text(json.dumps({
+            'role': 'coordinator', 'requested_model': 'light:1', 'response_model': 'light:1',
+            'finish_reason': 'stop', 'content': json.dumps({
+                'phase': 'architecture', 'next_action': 'architecture', 'task': 'Review the design.',
+                'acceptance_criteria': ['Explain the design.'], 'reason': 'Approved for review.',
+            }),
+        }))
+        dispatched = run('dispatch', 'handoff.json', '--approve', 'architecture')
+        self.assertEqual(dispatched.returncode, 0, dispatched.stderr)
+        self.assertEqual(json.loads(dispatched.stdout)['role'], 'architect')
+        (self.config.parent / 'checks.json').write_text(json.dumps({
+            'smoke': {'argv': [sys.executable, '-c', 'raise SystemExit(7)'], 'timeout': 5},
+        }))
+        checked = run('qa', 'smoke', '--workspace', '.', '--manifest', 'checks.json')
+        self.assertEqual(checked.returncode, 7, checked.stderr)
+        self.assertEqual(json.loads(checked.stdout)['exit_code'], 7)
+        recovered = run('recover', '--confirm-idle')
+        self.assertEqual(recovered.returncode, 0, recovered.stderr)
+        self.assertEqual(json.loads(recovered.stdout)['cleared'], [])
         self.assertFalse(self.config.exists())
 
     def test_interactive_setup_and_refresh_report_missing_roles(self):

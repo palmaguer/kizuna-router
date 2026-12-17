@@ -53,7 +53,7 @@ class Controller:
         for lane in lanes:
             if self.marker(lane).exists():
                 raise Failure(f'{lane} lane has an incomplete operation; inspect status and '
-                              'use agentctl recover --confirm-idle only once the runtime is idle')
+                              'use kizuna recover --confirm-idle only once the runtime is idle')
 
     @contextlib.contextmanager
     def pending(self, lane, action, tag):
@@ -110,7 +110,7 @@ class Controller:
     @staticmethod
     def require_model(model, loaded):
         if model.tag not in loaded:
-            raise Failure(f'{model.tag} is not resident; run model-switch for its profile')
+            raise Failure(f'{model.tag} is not resident; run kizuna switch for its profile')
         _, context = loaded[model.tag]
         if context != model.context:
             raise Failure(f'{model.tag}: resident context {context}, expected {model.context}; '
