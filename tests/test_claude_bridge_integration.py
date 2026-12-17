@@ -10,11 +10,12 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from agentctl import Controller, Ollama
-from kizuna_runtime_config import load_runtime_config
-from kizuna_gateway import Gateway
-import kizuna_anthropic as bridge
-import kizuna_claude
+from kizuna_router.runtime.controller import Controller
+from kizuna_router.runtime.ollama import Ollama
+from kizuna_router.config.runtime import load_runtime_config
+from kizuna_router.gateway.server import Gateway
+from kizuna_router.gateway import anthropic as bridge
+from kizuna_router.integrations import claude as kizuna_claude
 
 
 class FakeOllama(BaseHTTPRequestHandler):

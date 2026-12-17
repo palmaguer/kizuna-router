@@ -13,7 +13,7 @@ def config():
 
 class RuntimeConfigTests(unittest.TestCase):
     def test_converts_exact_user_selection(self):
-        import kizuna_runtime_config as bridge
+        from kizuna_router.config import runtime as bridge
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'config.json'
             path.write_text(json.dumps(config()))
@@ -25,7 +25,7 @@ class RuntimeConfigTests(unittest.TestCase):
 
     def test_gateway_opt_in_uses_converted_models_and_roles(self):
         from unittest.mock import patch
-        import kizuna_gateway
+        from kizuna_router.gateway import server as kizuna_gateway
         seen = []
         class Server:
             def __init__(self, address, controller, *args):
@@ -48,7 +48,7 @@ class RuntimeConfigTests(unittest.TestCase):
 
     def test_rejects_invalid_configurations_without_starting_gateway(self):
         from unittest.mock import patch
-        import kizuna_gateway
+        from kizuna_router.gateway import server as kizuna_gateway
         cases = []
         def change(section, key, value):
             data = config()
@@ -79,9 +79,10 @@ class RuntimeConfigTests(unittest.TestCase):
         import http.client
         import threading
         from http.server import ThreadingHTTPServer
-        from agentctl import Controller, Ollama
-        from kizuna_gateway import Gateway
-        from kizuna_runtime_config import load_runtime_config
+        from kizuna_router.runtime.controller import Controller
+        from kizuna_router.runtime.ollama import Ollama
+        from kizuna_router.gateway.server import Gateway
+        from kizuna_router.config.runtime import load_runtime_config
         from test_kizuna_gateway import FakeOllama
         with tempfile.TemporaryDirectory() as tmp:
             upstream = ThreadingHTTPServer(('127.0.0.1', 0), FakeOllama)
@@ -114,7 +115,7 @@ class RuntimeConfigTests(unittest.TestCase):
                 upstream.shutdown(); upstream.server_close()
 
     def test_cloud_named_tag_is_not_treated_as_local(self):
-        from kizuna_runtime_config import load_runtime_config
+        from kizuna_router.config.runtime import load_runtime_config
         data = config()
         data['providers']['default']['model'] = 'example-cloud:latest'
         with tempfile.TemporaryDirectory() as tmp:
@@ -124,7 +125,7 @@ class RuntimeConfigTests(unittest.TestCase):
                 load_runtime_config(path)
 
     def test_duplicate_json_keys_are_rejected(self):
-        from kizuna_runtime_config import load_runtime_config
+        from kizuna_router.config.runtime import load_runtime_config
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'config.json'
             path.write_text('{"providers": {}, "providers": {}, "roles": {}}')

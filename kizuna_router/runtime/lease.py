@@ -6,7 +6,7 @@ Direct runtime clients can bypass these locks.
 """
 from contextlib import contextmanager, ExitStack
 
-from agentctl import Failure
+from kizuna_router.runtime.controller import Failure
 
 
 class LaneBusy(Failure):
@@ -40,7 +40,7 @@ def inference_lease(controller, model, allow_unload=False, *, fallback=None):
                 model = controller.by_tag[fallback]
         if allow_unload:
             profile = next(name for name, item in controller.models.items() if item == model)
-            controller.switch_locked(profile, True, heavy_first=True, allow_missing_light=fallback is not None)
+            controller.switch_locked(profile, True, allow_missing_light=fallback is not None)
         installed = controller.api.tags()
         if model.tag not in installed:
             raise Failure(f'{model.tag} is not installed')

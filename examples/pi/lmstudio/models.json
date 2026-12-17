@@ -1,0 +1,23 @@
+{
+  "providers": {
+    "lmstudio": {
+      "baseUrl": "http://127.0.0.1:1234/v1",
+      "api": "openai-completions",
+      "apiKey": "lm-studio",
+      "compat": {
+        "supportsStore": false,
+        "supportsDeveloperRole": false,
+        "supportsReasoningEffort": false,
+        "supportsStrictMode": false
+      },
+      "models": [
+        {
+          "id": "google/gemma-4-12b",
+          "input": ["text"],
+          "contextWindow": 8192,
+          "maxTokens": 2048
+        }
+      ]
+    }
+  }
+}

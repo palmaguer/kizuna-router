@@ -5,9 +5,12 @@ Only loopback HTTP origins are currently usable by the gateway and controller.
 """
 import ipaddress
 import json
+import os
+from pathlib import Path
 from urllib.parse import urlsplit
 
-from agentctl import Model, read_text
+from kizuna_router.paths import read_text
+from kizuna_router.runtime.controller import Model
 
 ROLES = frozenset(('coordinator', 'architect', 'developer', 'qa', 'docs'))
 ROLE_ORDER = ('coordinator', 'architect', 'developer', 'qa', 'docs')
@@ -83,8 +86,24 @@ def parse_runtime_config(raw):
     return data, (next(iter(endpoints)), models, dict(roles))
 
 
-def load_runtime_config(path):
-    return parse_runtime_config(read_text(path))[1]
+def default_runtime_path():
+    config_home = Path(os.environ.get('XDG_CONFIG_HOME', ''))
+    if not config_home.is_absolute():
+        config_home = Path.home() / '.config'
+    return config_home / 'kizuna' / 'runtime.json'
+
+
+def load_runtime_settings(path=None):
+    config_path = default_runtime_path() if path is None else Path(path)
+    try:
+        return parse_runtime_config(read_text(config_path))
+    except FileNotFoundError as exc:
+        raise FileNotFoundError(f'{config_path} was not found. Run ./kizuna connect --interactive '
+                                'to create the default configuration.') from exc
+
+
+def load_runtime_config(path=None):
+    return load_runtime_settings(path)[1]
 
 
 def valid_model_tag(tag):

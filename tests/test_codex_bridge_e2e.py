@@ -15,10 +15,11 @@ import threading
 import unittest
 from http.server import ThreadingHTTPServer
 
-from agentctl import Controller, Failure, Model, Ollama
-from kizuna_gateway import Gateway
-import kizuna_codex
-import kizuna_responses
+from kizuna_router.runtime.controller import Controller, Failure, Model
+from kizuna_router.runtime.ollama import Ollama
+from kizuna_router.gateway.server import Gateway
+from kizuna_router.integrations import codex as kizuna_codex
+from kizuna_router.gateway import responses as kizuna_responses
 from test_opencode_e2e import FakeHandler
 
 

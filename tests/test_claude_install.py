@@ -7,7 +7,7 @@ import sys
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-import kizuna_claude as adapter
+from kizuna_router.integrations import claude as adapter
 
 
 class InstallTest(unittest.TestCase):

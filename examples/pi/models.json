@@ -1,0 +1,25 @@
+{
+  "providers": {
+    "kizuna": {
+      "baseUrl": "http://127.0.0.1:11438/v1",
+      "apiKey": "local",
+      "api": "openai-completions",
+      "compat": {
+        "supportsStore": false,
+        "supportsDeveloperRole": false,
+        "supportsReasoningEffort": false,
+        "supportsStrictMode": false,
+        "maxTokensField": "max_completion_tokens"
+      },
+      "models": [
+        {
+          "id": "qwen3.5:9b",
+          "input": ["text"],
+          "reasoning": false,
+          "contextWindow": 8192,
+          "maxTokens": 2048
+        }
+      ]
+    }
+  }
+}

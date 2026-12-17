@@ -3,7 +3,8 @@ import threading
 import unittest
 from pathlib import Path
 
-from agentctl import Controller, Failure, Model, run_check
+from kizuna_router.runtime.controller import Controller, Failure, Model
+from kizuna_router.workflows.checks import run_check
 
 LIGHT = 'qwen3.5:9b-64k'
 ARCH = 'qwen4:35b-a3b-262k'
@@ -68,7 +69,7 @@ class ControllerTests(unittest.TestCase):
             m = self.models[name]
             self.rt.loaded[m.tag] = (m.tag, m.context)
 
-    def test_existing_heavy_wrong_context_is_reloaded_heavy_first(self):
+    def test_existing_heavy_wrong_context_is_reloaded_without_stopping_light(self):
         self.resident('light', 'architecture')
         self.rt.loaded[ARCH] = (ARCH, 32768)
         def during_change():
@@ -78,10 +79,9 @@ class ControllerTests(unittest.TestCase):
                         pass
         self.rt.on_change = during_change
         result = self.app.switch('architecture', allow_unload=True)
-        self.assertEqual(self.rt.calls, [('stop', LIGHT), ('stop', ARCH),
-                                         ('load', ARCH), ('load', LIGHT)])
+        self.assertEqual(self.rt.calls, [('stop', ARCH), ('load', ARCH)])
         self.assertEqual(self.rt.loaded[ARCH][1], 262144)
-        self.assertEqual(len(result['actions']), 4)
+        self.assertEqual(len(result['actions']), 2)
 
     def test_light_context_mismatch_reload_precedes_no_heavy_eviction(self):
         self.resident('light', 'architecture')
@@ -91,11 +91,12 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(self.rt.loaded[LIGHT][1], 65536)
         self.assertEqual(set(result['resident']), {LIGHT, ARCH})
 
-    def test_mismatched_light_with_cold_heavy_loads_heavy_first(self):
+    def test_mismatched_light_blocks_heavy_switch_even_with_permission(self):
         self.resident('light')
         self.rt.loaded[LIGHT] = (LIGHT, 32768)
-        self.app.switch('architecture', allow_unload=True)
-        self.assertEqual(self.rt.calls, [('stop', LIGHT), ('load', ARCH), ('load', LIGHT)])
+        with self.assertRaisesRegex(Failure, 'prepare the coordinator'):
+            self.app.switch('architecture', allow_unload=True)
+        self.assertEqual(self.rt.calls, [])
 
     def test_context_mismatch_denied_without_changes(self):
         for name in ('light', 'architecture'):
@@ -104,7 +105,7 @@ class ControllerTests(unittest.TestCase):
                 self.resident('light', 'architecture')
                 tag = self.models[name].tag
                 self.rt.loaded[tag] = (tag, 1234)
-                with self.assertRaisesRegex(Failure, 'allow-unload'):
+                with self.assertRaisesRegex(Failure, 'resident context differs'):
                     self.app.switch('architecture')
                 self.assertEqual(self.rt.calls, [])
 
@@ -114,11 +115,11 @@ class ControllerTests(unittest.TestCase):
         self.rt.stuck = True
         with self.assertRaisesRegex(Failure, 'did not unload'):
             self.app.switch('architecture', allow_unload=True)
-        self.assertEqual(self.rt.calls, [('stop', LIGHT)])
-        self.assertEqual(self.app.status()['uncertain'], ['light'])
+        self.assertEqual(self.rt.calls, [('stop', ARCH)])
+        self.assertEqual(self.app.status()['uncertain'], ['heavy'])
 
     def test_mismatch_failure_at_each_transition_retains_correct_marker(self):
-        sequence = [('stop', LIGHT), ('stop', ARCH), ('load', ARCH), ('load', LIGHT)]
+        sequence = [('stop', ARCH), ('load', ARCH)]
         for index, (action, tag) in enumerate(sequence):
             with self.subTest(action=action, tag=tag):
                 with tempfile.TemporaryDirectory() as directory:
@@ -135,41 +136,18 @@ class ControllerTests(unittest.TestCase):
                     with self.assertRaisesRegex(Failure, 'lost response'):
                         controller.switch('architecture', allow_unload=True)
                     self.assertEqual(runtime.calls, sequence[:index + 1])
-                    self.assertEqual(controller.status()['uncertain'],
-                                     ['light' if tag == LIGHT else 'heavy'])
+                    self.assertEqual(controller.status()['uncertain'], ['heavy'])
                     with self.assertRaisesRegex(Failure, 'recover'):
                         controller.switch('architecture', allow_unload=True)
 
-    def test_heavy_first_requires_permission_before_any_unload(self):
-        for names in [('light',), ('architecture',), ('light', 'architecture')]:
-            with self.subTest(names=names):
-                self.rt.loaded.clear()
-                self.resident(*names)
-                with self.app.lease(('heavy', 'light')):
-                    with self.assertRaisesRegex(Failure, 'allow-unload'):
-                        self.app.switch_locked('development', False, heavy_first=True)
-                self.assertEqual(self.rt.calls, [])
-
-    def test_heavy_first_existing_target_is_noop_without_permission(self):
+    def test_existing_target_is_noop_without_permission(self):
         self.resident('light', 'development')
         with self.app.lease(('heavy', 'light')):
-            result = self.app.switch_locked('development', False, heavy_first=True)
+            result = self.app.switch_locked('development', False)
         self.assertEqual(result['actions'], [])
         self.assertEqual(self.rt.calls, [])
 
-    def test_heavy_first_light_stop_timeout_blocks_all_loads_and_marks_light(self):
-        self.resident('light', 'architecture')
-        self.rt.stuck = True
-        with self.app.lease(('heavy', 'light')):
-            with self.assertRaisesRegex(Failure, 'did not unload'):
-                self.app.switch_locked('development', True, heavy_first=True)
-        self.assertEqual(self.rt.calls, [('stop', LIGHT)])
-        self.assertEqual(self.app.status()['uncertain'], ['light'])
-        with self.assertRaisesRegex(Failure, 'recover'):
-            self.app.switch('development', True)
-        self.assertEqual(self.rt.calls, [('stop', LIGHT)])
-
-    def test_heavy_first_light_only_reorders_and_verifies_both_locks(self):
+    def test_load_with_light_resident_needs_no_unload_permission_and_holds_both_locks(self):
         self.resident('light')
         def during_change():
             for lane in ('heavy', 'light'):
@@ -178,8 +156,8 @@ class ControllerTests(unittest.TestCase):
                         pass
         self.rt.on_change = during_change
         with self.app.lease(('heavy', 'light')):
-            result = self.app.switch_locked('development', True, heavy_first=True)
-        self.assertEqual(self.rt.calls, [('stop', LIGHT), ('load', DEV), ('load', LIGHT)])
+            result = self.app.switch_locked('development', False)
+        self.assertEqual(self.rt.calls, [('load', DEV)])
         self.assertEqual(set(result['resident']), {LIGHT, DEV})
 
     def test_swap_stops_before_loading_and_keeps_light(self):
@@ -350,23 +328,23 @@ class RoutingTests(unittest.TestCase):
                 })}
 
     def test_a_different_suggested_action_cannot_override_approval(self):
-        from agentctl import approved_handoff
+        from kizuna_router.cli.agentctl import approved_handoff
         with self.assertRaisesRegex(Failure, 'approval does not match'):
             approved_handoff(self.report('development-fast'), 'architecture', LIGHT)
 
     def test_approved_action_returns_fixed_role_and_structured_task(self):
-        from agentctl import approved_handoff
+        from kizuna_router.cli.agentctl import approved_handoff
         role, task = approved_handoff(self.report('architecture'), 'architecture', LIGHT)
         self.assertEqual(role, 'architect')
         self.assertIn('Missing keys return None.', task)
 
     def test_qa_routes_are_not_model_dispatchable(self):
-        from agentctl import approved_handoff
+        from kizuna_router.cli.agentctl import approved_handoff
         with self.assertRaisesRegex(Failure, 'not dispatchable'):
             approved_handoff(self.report('run-qa'), 'run-qa', LIGHT)
 
     def test_report_without_required_fields_is_rejected(self):
-        from agentctl import approved_handoff
+        from kizuna_router.cli.agentctl import approved_handoff
         report = self.report('architecture')
         report['content'] = '{"next_action": "architecture"}'
         with self.assertRaisesRegex(Failure, 'invalid coordinator handoff'):

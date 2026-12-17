@@ -3,7 +3,7 @@ import pathlib
 import tempfile
 import unittest
 
-import kizuna_claude
+from kizuna_router.integrations import claude as kizuna_claude
 
 
 class ClaudeAdapterTests(unittest.TestCase):

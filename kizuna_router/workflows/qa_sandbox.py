@@ -12,7 +12,7 @@ import signal
 import subprocess
 import tempfile
 
-from agentctl import bounded_check
+from kizuna_router.workflows.checks import bounded_check
 
 _SANDBOX = '/usr/bin/sandbox-exec'
 _PROFILE = r'''(version 1)

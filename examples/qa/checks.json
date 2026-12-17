@@ -1,6 +1,6 @@
 {
   "unit": {
     "argv": ["python3", "-m", "unittest", "discover", "-s", "tests", "-v"],
-    "timeout": 60
+    "timeout": 120
   }
 }

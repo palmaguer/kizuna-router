@@ -8,8 +8,8 @@ from pathlib import Path
 from unittest.mock import patch
 from http.server import ThreadingHTTPServer
 
-import kizuna_gateway
-import kizuna_opencode
+from kizuna_router.gateway import server as kizuna_gateway
+from kizuna_router.integrations import opencode as kizuna_opencode
 from test_gateway_transition import Fake
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -66,13 +66,10 @@ class CanonicalSwitchFixture(unittest.TestCase):
                     stop = events.index(('stop', 'fixture-a:1'))
                     load = events.index(('load', 'fixture-b:1'))
                     chat = events.index(('chat', 'fixture-b:1'))
-                    stop_light = events.index(('stop', 'fixture-light:1'))
-                    load_light = events.index(('load', 'fixture-light:1'))
-                    self.assertLess(stop_light, stop)
+                    self.assertNotIn(('stop', 'fixture-light:1'), events)
                     self.assertLess(stop, load)
-                    self.assertLess(load, load_light)
-                    self.assertLess(load_light, chat)
-                    self.assertIn(('ps', ()), events[stop+1:load])
+                    self.assertLess(load, chat)
+                    self.assertIn(('ps', ('fixture-light:1',)), events[stop+1:load])
                     self.assertEqual(upstream.loaded, {'fixture-light:1': 4096, 'fixture-b:1': 16384})
                     self.assertFalse((root / 'fake-locks' / 'heavy.pending').exists())
             finally:

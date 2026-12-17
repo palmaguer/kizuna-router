@@ -6,13 +6,15 @@ Run `./kizuna --help`, `./kizuna init --help`, `./kizuna models --help`, `./kizu
 
 ### Guided setup
 
-Create a named connection to a local Ollama endpoint. The terminal lists the discovered models and asks you to select one for each role, followed by one general fallback:
+Create a named connection to a local Ollama endpoint. The terminal lists the discovered models and asks you to select one for each role and one general fallback.
 
 ```sh
-./kizuna connect --config /absolute/path/runtime.json --interactive
+./kizuna connect --interactive
 ```
 
 You can supply `--name` and `--endpoint` to skip those prompts. Select by number or exact model ID. The coordinator is the light model. Other selected models, including the fallback when it differs from the coordinator, use the managed heavy lane. The common context defaults to 4096 tokens and can be set with `--context`.
+
+The default location is `~/.config/kizuna/runtime.json`. An absolute `XDG_CONFIG_HOME` changes the location to `$XDG_CONFIG_HOME/kizuna/runtime.json`. Use `--config` with an absolute path to write a separate file.
 
 ### Setup from Codex, Claude Code, OpenCode, or another terminal agent
 
@@ -31,7 +33,7 @@ Replace the example IDs with discovered IDs. `connect` verifies the selections a
 ### Refresh and fallback
 
 ```sh
-./kizuna refresh --config /absolute/path/runtime.json
+./kizuna refresh
 ```
 
 Refresh prints the live inventory, each role's assigned and effective model, and fallback availability as JSON. It warns on stderr when a model is missing and preserves the original assignments. The gateway also checks the live inventory on each request. A missing assigned model routes to the configured fallback. If both are absent, the gateway stops before inference and returns HTTP 424. A model that comes back into the inventory is eligible on the next request. An unavailable endpoint, pending inference, or a failed inference still stops the request.

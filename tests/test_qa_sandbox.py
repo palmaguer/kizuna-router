@@ -7,7 +7,7 @@ from pathlib import Path
 
 class SandboxTests(unittest.TestCase):
     def test_real_child_can_write_scratch_but_not_workspace(self):
-        from kizuna_qa_sandbox import run_approved
+        from kizuna_router.workflows.qa_sandbox import run_approved
         with tempfile.TemporaryDirectory() as root:
             workspace = Path(root) / 'workspace'
             workspace.mkdir()
@@ -20,7 +20,7 @@ class SandboxTests(unittest.TestCase):
 
     def test_shell_descendants_symlink_traversal_and_network_denied(self):
         import socket
-        from kizuna_qa_sandbox import run_approved
+        from kizuna_router.workflows.qa_sandbox import run_approved
         with tempfile.TemporaryDirectory() as root, socket.socket() as listener:
             ws = Path(root) / 'ws'
             ws.mkdir()
@@ -66,19 +66,19 @@ print('contained')
 
     def test_fail_closed_and_timeout(self):
         from unittest.mock import patch
-        from kizuna_qa_sandbox import run_approved
+        from kizuna_router.workflows.qa_sandbox import run_approved
         with tempfile.TemporaryDirectory() as root:
             manifest = {'slow': [sys.executable, '-c', 'import time; time.sleep(10)']}
             self.assertEqual(run_approved(manifest, 'unknown', root).returncode, 125)
             self.assertEqual(run_approved({'x': 'echo x'}, 'x', root).returncode, 125)
-            with patch('kizuna_qa_sandbox._SANDBOX', '/missing/sandbox-exec'):
+            with patch('kizuna_router.workflows.qa_sandbox._SANDBOX', '/missing/sandbox-exec'):
                 self.assertEqual(run_approved(manifest, 'slow', root).returncode, 125)
             result = run_approved(manifest, 'slow', root, 0.2)
             self.assertEqual(result.returncode, 124)
             self.assertIn('timed out', result.stderr)
 
     def test_no_inherited_secret_or_descriptor(self):
-        from kizuna_qa_sandbox import run_approved
+        from kizuna_router.workflows.qa_sandbox import run_approved
         with tempfile.TemporaryDirectory() as root:
             old = os.environ.get('QA_FAKE_SECRET')
             os.environ['QA_FAKE_SECRET'] = 'fake-secret'

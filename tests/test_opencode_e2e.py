@@ -12,8 +12,9 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from agentctl import Controller, Failure, Model, Ollama
-from kizuna_gateway import Gateway
+from kizuna_router.runtime.controller import Controller, Failure, Model
+from kizuna_router.runtime.ollama import Ollama
+from kizuna_router.gateway.server import Gateway
 
 
 class FakeHandler(BaseHTTPRequestHandler):

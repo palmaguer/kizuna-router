@@ -27,7 +27,7 @@ Gate: existing suite green; design and test setup documented.
 - Support named connections with explicit role assignments and one general fallback. Refresh must report availability without changing assignments. At request time, use the configured fallback only when the assigned model is missing from the verified local inventory. Stop before inference when neither is available.
 - Route roles to configured providers/IDs. Define light/heavy explicitly rather than infer from model size. Verify API identity and handle missing capabilities without fallback.
 - Add a runtime adapter contract, with Ollama lifecycle control and conservative generic OpenAI-/Anthropic-compatible adapters. Generic endpoints do not promise model management; the task must fail closed if the configured heavy-model policy is not enforceable. Address locks across clients, inflight requests and crashes within the documented cooperative boundary.
-- Update documentation and provide dry-run configuration and migration. Preserve `profiles.json` compatibility if implemented.
+- Update documentation and provide dry-run configuration. Create the runtime file outside the checkout during setup.
 
 Gate: all unit/integration tests, including fake HTTP servers and security cases, plus non-mutating real endpoint discovery. No live workloads interrupted.
 

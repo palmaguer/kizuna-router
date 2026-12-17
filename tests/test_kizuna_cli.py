@@ -9,7 +9,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-import kizuna_cli
+from kizuna_router.cli import main as kizuna_cli
 
 
 class FacadeTests(unittest.TestCase):

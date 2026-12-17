@@ -76,10 +76,7 @@ class ConfigTests(unittest.TestCase):
                 self.assertEqual(path.read_text(), raw)
 
     def test_changed_snapshot_is_not_overwritten(self):
-        import importlib.util
-        spec = importlib.util.spec_from_file_location('config_under_test', CLI)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        from kizuna_router.config import commands as module
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / 'config.json'
             path.write_text('original')

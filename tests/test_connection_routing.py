@@ -1,6 +1,7 @@
 import contextlib
 import http.client
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -10,9 +11,9 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
-import kizuna_anthropic
-import kizuna_gateway
-import kizuna_responses
+from kizuna_router.gateway import anthropic as kizuna_anthropic
+from kizuna_router.gateway import server as kizuna_gateway
+from kizuna_router.gateway import responses as kizuna_responses
 from test_gateway_transition import Fake
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -59,7 +60,7 @@ class ConnectionRoutingTests(unittest.TestCase):
                           '--assign', 'docs=light:1', '--fallback', 'backup:1')
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def gateway(self):
+    def gateway(self, *, default_config=False):
         captured = []
         ready = threading.Event()
 
@@ -69,11 +70,11 @@ class ConnectionRoutingTests(unittest.TestCase):
                 ready.set()
                 super().serve_forever()
 
+        config_args = [] if default_config else ['--config-file', str(self.config)]
         with patch.object(kizuna_gateway, 'Gateway', Capture), patch.object(
                 kizuna_gateway, 'STATE', self.config.parent / 'state'):
             worker = threading.Thread(target=kizuna_gateway.main, daemon=True,
-                                      args=(['--config-file', str(self.config), '--port', '0',
-                                             '--allow-unload'],))
+                                      args=([*config_args, '--port', '0', '--allow-unload'],))
             worker.start()
             self.assertTrue(ready.wait(3), 'gateway did not start')
         server = captured[0]
@@ -90,6 +91,40 @@ class ConnectionRoutingTests(unittest.TestCase):
     def chat(self, gateway, model, stream=False):
         return self.post(gateway, '/v1/chat/completions', {
             'model': model, 'messages': [{'role': 'user', 'content': 'hello'}], 'stream': stream})
+
+    def test_default_config_is_created_and_used_outside_the_checkout(self):
+        config_home = self.config.parent / 'user-config'
+        runtime = config_home / 'kizuna' / 'runtime.json'
+        env = dict(os.environ, HOME=str(self.config.parent), XDG_CONFIG_HOME=str(config_home))
+
+        def run(script, *args, input=None):
+            return subprocess.run([str(ROOT / script), *args], cwd=self.config.parent,
+                                  env=env, input=input, text=True, capture_output=True, timeout=10)
+
+        answers = ('workstation\n' + self.endpoint + '\nlight:1\nworker:1\nworker:1\n'
+                   'light:1\nlight:1\nbackup:1\n')
+        preview = run('kizuna', 'connect', '--interactive', '--dry-run', input=answers)
+        self.assertEqual(preview.returncode, 0, preview.stderr)
+        self.assertFalse(config_home.exists())
+        result = run('kizuna', 'connect', '--interactive', input=answers)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        original = runtime.read_bytes()
+        duplicate = run('kizuna', 'connect', '--interactive', input=answers)
+        self.assertNotEqual(duplicate.returncode, 0)
+        self.assertEqual(runtime.read_bytes(), original)
+        shown = run('kizuna', 'config', 'show')
+        self.assertEqual(shown.returncode, 0, shown.stderr)
+        self.assertEqual(json.loads(shown.stdout)['roles']['architect'], 'worker:1')
+        status = run('model-switch', 'status')
+        self.assertEqual(status.returncode, 0, status.stderr)
+        self.assertEqual(json.loads(status.stdout)['roles']['architect'], 'worker:1')
+        with patch.dict(os.environ, {'XDG_CONFIG_HOME': str(config_home)}):
+            gateway = self.gateway(default_config=True)
+        self.assertEqual(self.chat(gateway, 'worker:1')[0], 200)
+        switched = run('model-switch', 'architect')
+        self.assertEqual(switched.returncode, 0, switched.stderr)
+        self.assertEqual(json.loads(switched.stdout)['model'], 'worker:1')
+        self.assertFalse(self.config.exists())
 
     def test_interactive_setup_and_refresh_report_missing_roles(self):
         result = self.cli('connect', '--interactive', input=(

@@ -1,11 +1,15 @@
 import json
+import os
 import pathlib
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
-import kizuna_opencode as adapter
+from kizuna_router.integrations import opencode as adapter
+
+FIXTURE = pathlib.Path(__file__).parent / 'fixtures' / 'canonical-switch.json'
 
 
 class AdapterTests(unittest.TestCase):
@@ -18,7 +22,8 @@ class AdapterTests(unittest.TestCase):
             path = pathlib.Path(d)
             source = path / 'canonical.json'
             source.write_text(json.dumps(data))
-            proc = subprocess.run([sys.executable, adapter.__file__, 'install', '--destination', d,
+            proc = subprocess.run([sys.executable, '-m', 'kizuna_router.integrations.opencode',
+                                   'install', '--destination', d,
                                    '--gateway', 'http://127.0.0.1:11435/v1', '--config-file', str(source)],
                                   capture_output=True, text=True)
             self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -46,7 +51,8 @@ class AdapterTests(unittest.TestCase):
                 else:
                     item['providers']['local']['context'] = 0
                 source.write_text(json.dumps(item))
-                proc = subprocess.run([sys.executable, adapter.__file__, 'install', '--destination', d,
+                proc = subprocess.run([sys.executable, '-m', 'kizuna_router.integrations.opencode',
+                                       'install', '--destination', d,
                                        '--gateway', 'http://127.0.0.1:11435/v1', '--config-file', str(source)],
                                       capture_output=True, text=True)
                 self.assertNotEqual(proc.returncode, 0, change)
@@ -54,22 +60,25 @@ class AdapterTests(unittest.TestCase):
                 self.assertFalse((path / adapter.RECEIPT).exists())
 
     def test_generated_roles_route_canonical_tags_to_gateway(self):
-        config = adapter.generate('http://127.0.0.1:11435/v1')
-        canonical = json.loads((pathlib.Path(adapter.__file__).parent / 'profiles.json').read_text())
+        canonical = json.loads(FIXTURE.read_text())
+        with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, {'XDG_CONFIG_HOME': d}):
+            path = pathlib.Path(d) / 'kizuna' / 'runtime.json'
+            path.parent.mkdir()
+            path.write_text(FIXTURE.read_text())
+            config = adapter.generate('http://127.0.0.1:11435/v1')
         self.assertEqual(config['enabled_providers'], ['kizuna'])
         self.assertEqual(config['provider']['kizuna']['options']['baseURL'], 'http://127.0.0.1:11435/v1')
         for role in ('coordinator', 'architect', 'developer', 'qa', 'docs'):
-            item = canonical['roles'][role]
-            model = canonical['models'][item['profile']]
+            model = canonical['providers'][canonical['roles'][role]]
             agent = config['agent'][role]
-            self.assertEqual(agent['model'], 'kizuna/' + model['tag'])
+            self.assertEqual(agent['model'], 'kizuna/' + model['model'])
             self.assertTrue(agent['prompt'])
             self.assertEqual(agent['permission']['bash'], 'deny')
             self.assertEqual(agent['permission']['edit'], 'allow' if role == 'developer' else 'deny')
             self.assertEqual(agent['permission']['*'], 'deny')
             self.assertEqual(agent['permission']['read'], 'allow')
             self.assertEqual(agent['permission']['task'], 'allow' if role == 'coordinator' else 'deny')
-            self.assertEqual(config['provider']['kizuna']['models'][model['tag']]['limit']['context'], model['context'])
+            self.assertEqual(config['provider']['kizuna']['models'][model['model']]['limit']['context'], model['context'])
         self.assertTrue(config['agent']['general']['disable'])
         self.assertTrue(config['agent']['explore']['disable'])
         self.assertIn('edit', config['agent']['developer']['prompt'].lower())
@@ -78,11 +87,11 @@ class AdapterTests(unittest.TestCase):
     def test_install_dry_run_collision_and_safe_uninstall(self):
         with tempfile.TemporaryDirectory() as d:
             path = pathlib.Path(d)
-            adapter.install(path, 'http://127.0.0.1:11435/v1', dry_run=True)
+            adapter.install(path, 'http://127.0.0.1:11435/v1', dry_run=True, config_file=FIXTURE)
             self.assertEqual(list(path.iterdir()), [])
-            adapter.install(path, 'http://127.0.0.1:11435/v1')
+            adapter.install(path, 'http://127.0.0.1:11435/v1', config_file=FIXTURE)
             with self.assertRaises(FileExistsError):
-                adapter.install(path, 'http://127.0.0.1:11435/v1')
+                adapter.install(path, 'http://127.0.0.1:11435/v1', config_file=FIXTURE)
             config = path / 'opencode.json'
             original = config.read_text()
             config.write_text(original + ' ')
@@ -100,4 +109,4 @@ class AdapterTests(unittest.TestCase):
             path = pathlib.Path(d)
             (path / 'opencode.jsonc').write_text('{}')
             with self.assertRaises(FileExistsError):
-                adapter.install(path, 'http://127.0.0.1:11435/v1')
+                adapter.install(path, 'http://127.0.0.1:11435/v1', config_file=FIXTURE)

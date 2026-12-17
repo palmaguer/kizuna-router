@@ -8,3 +8,4 @@ qa.local.json
 handoff.json
 qa-report.json
 artifacts/
+/docs/opencode-benchmark/

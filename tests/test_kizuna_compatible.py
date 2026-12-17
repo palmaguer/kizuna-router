@@ -51,14 +51,14 @@ class ClientTests(unittest.TestCase):
         self.thread.join()
 
     def test_discover_openai_exact_model_ids(self):
-        from kizuna_compatible import CompatibleClient
+        from kizuna_router.inference.compatible import CompatibleClient
         self.server.response = (200, b'{"data":[{"id":"org/model:Q4"},{"id":"other"}]}', {})
         result = CompatibleClient('openai', self.endpoint).discover()
         self.assertEqual(result, ['org/model:Q4', 'other'])
         self.assertEqual(self.server.requests[0][1], '/v1/models')
 
     def test_openai_tool_roundtrip_and_policy(self):
-        from kizuna_compatible import CompatibleClient, CompatibleError
+        from kizuna_router.inference.compatible import CompatibleClient, CompatibleError
         client = CompatibleClient('openai', self.endpoint)
         messages = [{'role': 'user', 'content': 'hi'}]
         tools = [{'type': 'function', 'function': {'name': 'lookup', 'description': 'find', 'parameters': {'type': 'object'}}}]
@@ -77,7 +77,7 @@ class ClientTests(unittest.TestCase):
         self.assertFalse(body['stream'])
 
     def test_anthropic_tool_roundtrip(self):
-        from kizuna_compatible import CompatibleClient
+        from kizuna_router.inference.compatible import CompatibleClient
         client = CompatibleClient('anthropic', self.endpoint)
         messages = [{'role': 'system', 'content': 'system prompt'}, {'role': 'assistant', 'content': None, 'tool_calls': [{'id': 'call1', 'type': 'function', 'function': {'name': 'lookup', 'arguments': '{"q":"x"}'}}]}, {'role': 'tool', 'tool_call_id': 'call1', 'content': 'found'}]
         tools = [{'type': 'function', 'function': {'name': 'lookup', 'description': 'find', 'parameters': {'type': 'object'}}}]
@@ -95,13 +95,13 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(json.loads(result['tool_calls'][0]['function']['arguments']), {'q': 'y'})
 
     def test_rejects_untrusted_and_nonlocal_endpoints(self):
-        from kizuna_compatible import CompatibleClient, CompatibleError
+        from kizuna_router.inference.compatible import CompatibleClient, CompatibleError
         for endpoint in ('http://example.com/v1', 'http://localhost.example.com/v1', 'http://user@localhost/v1', 'http://127.0.0.1:0/v1', 'http://127.0.0.1/v1?q=x', 'http://127.0.0.1/v1#x'):
             with self.subTest(endpoint=endpoint), self.assertRaises(CompatibleError):
                 CompatibleClient('openai', endpoint)
 
     def test_bad_upstream_responses_fail_closed(self):
-        from kizuna_compatible import CompatibleClient, CompatibleError
+        from kizuna_router.inference.compatible import CompatibleClient, CompatibleError
         client = CompatibleClient('openai', self.endpoint)
         replies = [(302, b'', {'Location': 'http://example.com/'}), (500, b'password', {}), (200, b'not json', {}), (200, b'{"data":[{"id":123}]}', {}), (200, b'x' * (1024 * 1024 + 1), {})]
         for response in replies:
@@ -112,7 +112,7 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(len(self.server.requests), len(replies))
 
     def test_response_model_mismatch_and_bad_tool_arguments_rejected(self):
-        from kizuna_compatible import CompatibleClient, CompatibleError
+        from kizuna_router.inference.compatible import CompatibleClient, CompatibleError
         client = CompatibleClient('openai', self.endpoint)
         for response in [
             {'model': 'other', 'choices': [{'message': {'role': 'assistant', 'content': 'wrong model'}, 'finish_reason': 'stop'}]},
@@ -124,14 +124,14 @@ class ClientTests(unittest.TestCase):
                 client.complete('m', [{'role': 'user', 'content': 'x'}], manually_managed=True)
 
     def test_oversize_request_rejected_without_network(self):
-        from kizuna_compatible import CompatibleClient, CompatibleError
+        from kizuna_router.inference.compatible import CompatibleClient, CompatibleError
         client = CompatibleClient('openai', self.endpoint)
         with self.assertRaises(CompatibleError):
             client.complete('m', [{'role': 'user', 'content': 'x' * (1024 * 1024)}], manually_managed=True)
         self.assertEqual(self.server.requests, [])
 
     def test_deadline_even_when_upstream_trickles_bytes(self):
-        from kizuna_compatible import CompatibleClient
+        from kizuna_router.inference.compatible import CompatibleClient
         import time
         self.server.slow = True
         self.server.response = (200, b'{"data":[{"id":"long-model-name"}]}', {})
@@ -141,13 +141,13 @@ class ClientTests(unittest.TestCase):
         self.assertLess(time.monotonic() - start, 0.8)
 
     def test_anthropic_truncated_discovery_fails_closed(self):
-        from kizuna_compatible import CompatibleClient, CompatibleError
+        from kizuna_router.inference.compatible import CompatibleClient, CompatibleError
         self.server.response = (200, b'{"data":[{"id":"m"}],"has_more":true,"last_id":"m"}', {})
         with self.assertRaises(CompatibleError):
             CompatibleClient('anthropic', self.endpoint).discover()
 
     def test_rejects_ambiguous_or_unadvertised_upstream_tool_calls(self):
-        from kizuna_compatible import CompatibleClient, CompatibleError
+        from kizuna_router.inference.compatible import CompatibleClient, CompatibleError
         call = {'id': 'c', 'type': 'function', 'function': {'name': 'lookup', 'arguments': '{}'}}
         tools = [{'type': 'function', 'function': {'name': 'lookup', 'parameters': {'type': 'object'}}}]
         block = {'type': 'tool_use', 'id': 'c', 'name': 'lookup', 'input': {}}
@@ -169,7 +169,7 @@ class ClientTests(unittest.TestCase):
                     CompatibleClient(provider, self.endpoint).complete('m', [{'role': 'user', 'content': 'x'}], tools=advertised, manually_managed=True)
 
     def test_orphan_tool_results_are_rejected_before_sending(self):
-        from kizuna_compatible import CompatibleClient, CompatibleError
+        from kizuna_router.inference.compatible import CompatibleClient, CompatibleError
         for provider in ('openai', 'anthropic'):
             with self.subTest(provider=provider):
                 with self.assertRaises(CompatibleError):
@@ -177,7 +177,7 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(self.server.requests, [])
 
     def test_duplicate_returned_tool_ids_rejected(self):
-        from kizuna_compatible import CompatibleClient, CompatibleError
+        from kizuna_router.inference.compatible import CompatibleClient, CompatibleError
         call = {'id': 'c', 'type': 'function', 'function': {'name': 'lookup', 'arguments': '{}'}}
         reply = {'model': 'm', 'choices': [{'message': {'role': 'assistant', 'tool_calls': [call, call]}, 'finish_reason': 'tool_calls'}]}
         tools = [{'type': 'function', 'function': {'name': 'lookup', 'parameters': {'type': 'object'}}}]
@@ -186,14 +186,14 @@ class ClientTests(unittest.TestCase):
             CompatibleClient('openai', self.endpoint).complete('m', [{'role': 'user', 'content': 'x'}], tools=tools, manually_managed=True)
 
     def test_rejects_truncated_framing_even_if_json_is_complete(self):
-        from kizuna_compatible import CompatibleClient, CompatibleError
+        from kizuna_router.inference.compatible import CompatibleClient, CompatibleError
         body = b'{"data":[{"id":"m"}]}'
         self.server.response = (200, body, {'Content-Length': str(len(body) + 10)})
         with self.assertRaises(CompatibleError):
             CompatibleClient('openai', self.endpoint).discover()
 
     def test_anthropic_discovery_sends_version(self):
-        from kizuna_compatible import CompatibleClient
+        from kizuna_router.inference.compatible import CompatibleClient
         self.server.response = (200, b'{"data":[{"id":"m/v1"}]}', {})
         self.assertEqual(CompatibleClient('anthropic', self.endpoint).discover(), ['m/v1'])
         self.assertEqual(self.server.requests[0][2]['anthropic-version'], '2023-06-01')

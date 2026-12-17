@@ -9,7 +9,8 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from agentctl import Controller, Failure, Model, Ollama
+from kizuna_router.runtime.controller import Controller, Failure, Model
+from kizuna_router.runtime.ollama import Ollama
 
 
 class FakeOllama(BaseHTTPRequestHandler):
@@ -73,7 +74,7 @@ class FakeOllama(BaseHTTPRequestHandler):
 
 class GatewayTests(unittest.TestCase):
     def setUp(self):
-        import kizuna_gateway
+        from kizuna_router.gateway import server as kizuna_gateway
         self.temp = tempfile.TemporaryDirectory()
         self.upstream = ThreadingHTTPServer(('127.0.0.1', 0), FakeOllama)
         self.upstream.paths = []
@@ -107,6 +108,25 @@ class GatewayTests(unittest.TestCase):
 
     def request(self, **kw):
         return dict({'model': 'heavy:1', 'messages': [{'role': 'user', 'content': 'hi'}]}, **kw)
+
+    def test_user_text_parts_are_forwarded_as_text(self):
+        payload = self.request(messages=[{'role': 'user', 'content': [
+            {'type': 'text', 'text': 'Read '},
+            {'type': 'text', 'text': 'README.md'},
+        ]}])
+        status, _ = self.post(payload)
+        self.assertEqual(status, 200)
+        self.assertEqual(self.upstream.payload['messages'], [
+            {'role': 'user', 'content': 'Read README.md'},
+        ])
+
+    def test_non_text_user_parts_are_rejected(self):
+        for parts in ([], [{'type': 'image_url', 'image_url': {'url': 'http://example.test/image'}}],
+                      [{'type': 'text', 'text': None}]):
+            with self.subTest(parts=parts):
+                status, _ = self.post(self.request(messages=[{'role': 'user', 'content': parts}]))
+                self.assertEqual(status, 400)
+        self.assertEqual(self.upstream.paths, [])
 
     def test_parallel_preflight_requests_complete_serially(self):
         entered, release = threading.Event(), threading.Event()
@@ -154,7 +174,7 @@ class GatewayTests(unittest.TestCase):
         def late_release(seconds):
             lease.__exit__(None, None, None)
             real_sleep(0.15)
-        with patch('kizuna_gateway.time.sleep', side_effect=late_release):
+        with patch('kizuna_router.gateway.server.time.sleep', side_effect=late_release):
             status, body = self.post(self.request())
         self.assertEqual(status, 503)
         self.assertEqual(body['error']['code'], 'gateway_busy')
@@ -524,13 +544,13 @@ class GatewayTests(unittest.TestCase):
         self.assertTrue(self.controller.marker('heavy').exists())
 
     def test_remote_upstream_is_rejected(self):
-        import kizuna_gateway
+        from kizuna_router.gateway import server as kizuna_gateway
         self.controller.api.base = 'http://192.0.2.1:11434'
         with self.assertRaises(ValueError):
             kizuna_gateway.Gateway(('127.0.0.1', 0), self.controller)
 
     def test_local_only_and_strict_payload(self):
-        import kizuna_gateway
+        from kizuna_router.gateway import server as kizuna_gateway
         with self.assertRaises(ValueError):
             kizuna_gateway.Gateway(('0.0.0.0', 0), self.controller)
         for payload in (self.request(keep_alive=0), self.request(model='heavy'),

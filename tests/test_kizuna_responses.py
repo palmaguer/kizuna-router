@@ -4,7 +4,7 @@ import threading
 import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from kizuna_responses import translate_request, Server, endpoint
+from kizuna_router.gateway.responses import translate_request, Server, endpoint
 
 
 class RequestTests(unittest.TestCase):
@@ -58,7 +58,7 @@ class RequestTests(unittest.TestCase):
         with self.assertRaises(ValueError): translate_request(payload)
 
     def test_patch_subset_edges(self):
-        from kizuna_responses import validate_patch
+        from kizuna_router.gateway.responses import validate_patch
         valid = [
             '*** Begin Patch\n*** Add File: dir/a\n+\n+text\n*** End Patch',
             '*** Begin Patch\n*** Delete File: a\n*** End Patch\n',
