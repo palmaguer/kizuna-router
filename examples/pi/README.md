@@ -20,3 +20,9 @@ kizuna pi --config-file "$PWD/examples/pi/ollama/runtime.json"
 See the [LM Studio](lmstudio/README.md) or [Ollama](ollama/README.md) example for the installed model and server requirements. Each sample assigns one model to all five roles. Use `kizuna connect --interactive` to assign a light coordinator and select additional models. Use `kizuna gateway` when you want to run the gateway separately from Pi.
 
 To test a tool call, open Pi from the checkout and ask it to read the first line of `README.md` and return the line verbatim.
+
+## Number the lines returned by `read`
+
+This checkout includes [`read-line-numbers.ts`](../../.pi/extensions/read-line-numbers.ts) in `.pi/extensions/`. Start Pi from the checkout with `./kizuna pi`, or copy that extension into another project's `.pi/extensions/` directory.
+
+If Pi asks, trust the project to load its extensions. Pi loads project extensions even when Kizuna creates a temporary agent directory. The extension numbers the text returned by `read` using the requested `offset` and preserves pagination notices. It handles the existing tool result, so the files on disk and the model's prompt template stay intact. [Pi extension discovery](https://docs.pi.dev/latest/extensions)
