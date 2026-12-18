@@ -208,7 +208,7 @@ func TestGatewayAndBridgesFallback(t *testing.T) {
 		t.Fatalf("OpenCode install = %d, %s", code, stderr)
 	}
 	config, err := readObject(filepath.Join(dst, "opencode.json"))
-	if err != nil || obj(obj(config["agent"])["architect"])["model"] != "kizuna/fixture-b:1" {
+	if err != nil || obj(obj(config["agents"])["red-xiii"])["model"] != "kizuna/fixture-b:1" {
 		t.Fatalf("OpenCode config = %v, %v", config, err)
 	}
 	fake.mu.Lock()
@@ -358,44 +358,9 @@ func TestConnectUsesDefaultRuntimeWithoutReplacingIt(t *testing.T) {
 	}
 }
 
-func TestMCPRequiresApprovalAndAppliesMatchingPreimage(t *testing.T) {
-	root := t.TempDir()
-	target := filepath.Join(root, "note.md")
-	original := []byte("before\n")
-	if err := os.WriteFile(target, original, 0600); err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	manifest := filepath.Join(dir, "manifest.json")
-	policy := filepath.Join(dir, "policy.json")
-	if err := writeConfig(manifest, object{"smoke": object{"argv": []string{"/bin/true"}, "timeout": 2}}, nil); err != nil {
-		t.Fatal(err)
-	}
-	doc := object{"workspace": root, "manifest": manifest, "checks": []string{"smoke"},
-		"patches": object{"note": object{"path": "note.md", "preimage_sha256": digest(original),
-			"diff": "--- a/note.md\n+++ b/note.md\n@@ -1 +1 @@\n-before\n+after\n"}}}
-	if err := writeConfig(policy, doc, nil); err != nil {
-		t.Fatal(err)
-	}
-	input := strings.Join([]string{
-		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"fixture","version":"1"}}}`,
-		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"kizuna_docs_apply","arguments":{"patch_id":"other"}}}`,
-		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"kizuna_docs_apply","arguments":{"patch_id":"note"}}}`,
-		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"kizuna_docs_apply","arguments":{"patch_id":"note"}}}`,
-	}, "\n")
-	code, output, stderr := testCLI(t, input, "mcp", "--policy", policy)
-	if code != 0 || !strings.Contains(output, "patch is not approved") || !strings.Contains(output, "APPLIED note.md") ||
-		!strings.Contains(output, "stale preimage") {
-		t.Fatalf("MCP = %d, %s, %s", code, output, stderr)
-	}
-	raw, err := os.ReadFile(target)
-	if err != nil || string(raw) != "after\n" {
-		t.Fatalf("approved patch was not applied: %q, %v", raw, err)
-	}
-}
-
 func TestClientSessionLaunchers(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	t.Setenv("LM_API_TOKEN", "must-not-reach-client")
 	t.Setenv("TMPDIR", t.TempDir())
 	exe, err := os.Executable()
@@ -414,10 +379,16 @@ func TestClientSessionLaunchers(t *testing.T) {
 	upstream := httptest.NewServer(&fakeOllama{installed: map[string]string{"fixture-light:1": "light"}, loaded: map[string]int{"fixture-light:1": 4096}})
 	defer upstream.Close()
 	_, path := fixture(t, upstream.URL, false)
-	for _, client := range []string{"pi", "opencode", "codex"} {
+	for _, client := range []string{"pi", "opencode", "opencode", "codex"} {
 		code, output, stderr := testCLI(t, "", client, "--config-file", path)
 		if code != 7 || !strings.Contains(output, "fixture routed") {
 			t.Fatalf("%s returned %d, stdout=%s stderr=%s", client, code, output, stderr)
+		}
+		if client == "opencode" {
+			marker := filepath.Join(os.Getenv("XDG_DATA_HOME"), "kizuna", "opencode", "fixture-session-marker")
+			if _, err := os.Stat(marker); err != nil {
+				t.Fatalf("session data did not survive: %v", err)
+			}
 		}
 		entries, err := os.ReadDir(os.Getenv("TMPDIR"))
 		if err != nil || len(entries) != 0 {
@@ -452,11 +423,26 @@ func TestClientProcess(t *testing.T) {
 		}
 		endpoint = str(obj(obj(doc["providers"])["kizuna"])["baseUrl"]) + "/chat/completions"
 	case "opencode":
+		markerPath := filepath.Join(os.Getenv("XDG_DATA_HOME"), "fixture-session-marker")
+		if raw, err := os.ReadFile(markerPath); err == nil {
+			if string(raw) != "saved" {
+				t.Fatalf("unexpected session marker: %q", raw)
+			}
+		} else if os.IsNotExist(err) {
+			if err := os.MkdirAll(filepath.Dir(markerPath), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(markerPath, []byte("saved"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			t.Fatal(err)
+		}
 		if !slices.Contains(args, "--standalone") {
 			t.Fatalf("invalid OpenCode args: %v", args)
 		}
 		doc, err := readObject(os.Getenv("OPENCODE_CONFIG"))
-		if err != nil || doc["default_agent"] != "coordinator" {
+		if err != nil || doc["default_agent"] != "barret" {
 			t.Fatalf("invalid OpenCode session configuration: %v", err)
 		}
 		endpoint = str(obj(obj(obj(doc["provider"])["kizuna"])["options"])["baseURL"]) + "/chat/completions"

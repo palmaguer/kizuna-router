@@ -1,4 +1,4 @@
-package kizuna
+package files
 
 import "syscall"
 

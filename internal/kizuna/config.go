@@ -12,6 +12,8 @@ import (
 	"strings"
 	"syscall"
 	"unicode"
+
+	commonfiles "github.com/palmaguer/kizuna-router/internal/common/files"
 )
 
 var roles = []string{"coordinator", "architect", "developer", "qa", "docs"}
@@ -174,53 +176,34 @@ func loadSettings(path string) (settings, error) {
 	return s, err
 }
 
-func writeConfig(path string, data object, previous *configSnapshot) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return err
+func writeConfig(path string, value object, previous *configSnapshot) error {
+	if previous == nil {
+		return commonfiles.CreateJSON(path, value)
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".kizuna-config-*")
+	tmp, err := commonfiles.WriteJSONTemp(path, value, func(f *os.File) error {
+		if err := f.Chown(-1, int(previous.stat.Gid)); err != nil {
+			return err
+		}
+		return f.Chmod(previous.mode)
+	})
 	if err != nil {
 		return err
 	}
-	defer os.Remove(tmp.Name())
-	if previous != nil {
-		err = tmp.Chown(-1, int(previous.stat.Gid))
-		if err == nil {
-			err = tmp.Chmod(previous.mode)
-		}
-	}
-	if err == nil {
-		err = writeJSON(tmp, data)
-	}
-	if err == nil {
-		err = tmp.Sync()
-	}
-	closeErr := tmp.Close()
-	if err != nil || closeErr != nil {
-		return errors.Join(err, closeErr)
-	}
-	if previous == nil {
-		return os.Link(tmp.Name(), path)
-	}
+	defer os.Remove(tmp)
 	current, err := snapshotConfig(path)
 	if err != nil {
 		return err
 	}
-	if !sameSnapshot(current.stat, previous.stat) || !bytes.Equal(current.raw, previous.raw) {
+	if !commonfiles.SameSnapshot(current.stat, previous.stat) || !bytes.Equal(current.raw, previous.raw) {
 		return errors.New("configuration changed since it was read")
 	}
-	return os.Rename(tmp.Name(), path)
+	return os.Rename(tmp, path)
 }
 
 type configSnapshot struct {
 	raw  []byte
 	stat *syscall.Stat_t
 	mode os.FileMode
-}
-
-func sameSnapshot(a, b *syscall.Stat_t) bool {
-	return a.Dev == b.Dev && a.Ino == b.Ino && a.Uid == b.Uid && a.Gid == b.Gid &&
-		a.Nlink == b.Nlink && a.Mode == b.Mode && a.Size == b.Size && sameStatTimes(a, b)
 }
 
 func snapshotConfig(path string) (*configSnapshot, error) {
@@ -246,7 +229,7 @@ func snapshotConfig(path string) (*configSnapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !sameSnapshot(stat, after.Sys().(*syscall.Stat_t)) {
+	if !commonfiles.SameSnapshot(stat, after.Sys().(*syscall.Stat_t)) {
 		return nil, errors.New("configuration changed while reading")
 	}
 	return &configSnapshot{raw, stat, info.Mode().Perm()}, nil

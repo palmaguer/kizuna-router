@@ -3,7 +3,6 @@ package kizuna
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,13 +18,15 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/palmaguer/kizuna-router/internal/avalanche"
+	commonfiles "github.com/palmaguer/kizuna-router/internal/common/files"
+	"github.com/palmaguer/kizuna-router/internal/kizuna/mcp"
 )
 
 var clients = []string{"opencode", "codex", "claude", "pi"}
 
 const codexCatalogSHA = "46a084eb29fd60c0c70794695f30cf0a427f02622e5c5888001bd010de64d8cb"
-
-func digest(raw []byte) string { return fmt.Sprintf("%x", sha256.Sum256(raw)) }
 
 func jsonBytes(v any) ([]byte, error) {
 	var b bytes.Buffer
@@ -65,28 +66,44 @@ func piModels(endpoint string, s settings) object {
 			"supportsStrictMode": false, "maxTokensField": "max_completion_tokens"}, "models": models}}}
 }
 
-func openCodeConfig(endpoint string, s settings) object {
+var avalancheConfig = avalanche.Config
+
+var avalancheAgents = map[string]string{
+	"coordinator": "barret",
+	"architect":   "red-xiii",
+	"developer":   "cloud",
+	"qa":          "tifa",
+	"docs":        "aerith",
+}
+
+func openCodeConfig(endpoint string, s settings) (object, error) {
+	config, err := decodeObject(avalancheConfig)
+	if err != nil {
+		return nil, fmt.Errorf("invalid embedded Avalanche configuration: %w", err)
+	}
 	models := object{}
 	for _, m := range s.Models {
 		models[m.Tag] = object{"name": m.Tag, "limit": object{"context": m.Context, "output": max(1, min(4096, m.Context/4))}}
 	}
-	agents := object{"general": object{"disable": true}, "explore": object{"disable": true}}
+	agents := obj(config["agents"])
 	for _, role := range roles {
-		mode, edit, task := "subagent", "deny", "deny"
-		if role == "coordinator" {
-			mode, task = "primary", "allow"
+		agent := obj(agents[avalancheAgents[role]])
+		if agent == nil {
+			return nil, fmt.Errorf("missing Avalanche profile for %s", role)
 		}
-		if role == "developer" {
-			edit = "allow"
-		}
-		permission := object{"*": "deny", "read": "allow", "glob": "allow", "grep": "allow", "bash": "deny", "edit": edit, "task": task}
-		agents[role] = object{"mode": mode, "description": "Kizuna " + role, "model": "kizuna/" + s.Models[s.Roles[role]].Tag,
-			"prompt": openCodePrompts[role], "permission": permission}
+		agent["model"] = "kizuna/" + s.Models[s.Roles[role]].Tag
 	}
-	return object{"autoupdate": false, "enabled_providers": []string{"kizuna"},
-		"provider": object{"kizuna": object{"npm": "@ai-sdk/openai-compatible", "name": "Kizuna guarded gateway",
-			"options": object{"baseURL": endpoint, "apiKey": "local-no-secret"}, "models": models}},
-		"model": obj(agents["coordinator"])["model"], "agent": agents}
+	for _, id := range []string{"general", "explore"} {
+		agents[id] = object{"disabled": true}
+	}
+	config["autoupdate"] = false
+	config["enabled_providers"] = []string{"kizuna"}
+	config["provider"] = object{"kizuna": object{
+		"npm": "@ai-sdk/openai-compatible", "name": "Kizuna guarded gateway",
+		"options": object{"baseURL": endpoint, "apiKey": "local-no-secret"}, "models": models,
+	}}
+	config["model"] = obj(agents[str(config["default_agent"])])["model"]
+	return config, nil
 }
 
 func claudeConfig(endpoint string, s settings) object {
@@ -179,14 +196,6 @@ func jsonFiles(contents object) (map[string][]byte, error) {
 	return files, nil
 }
 
-func privateDirectory(dir string) error {
-	info, err := os.Lstat(dir)
-	if err != nil || !filepath.IsAbs(dir) || !info.IsDir() {
-		return errors.New("destination must be an existing absolute non-symlink directory")
-	}
-	return nil
-}
-
 func absent(dir string, names []string) error {
 	for _, name := range names {
 		_, err := os.Lstat(filepath.Join(dir, name))
@@ -207,23 +216,6 @@ func writeExclusive(path string, body []byte) error {
 	}
 	_, err = f.Write(body)
 	return errors.Join(err, f.Close())
-}
-
-func readRegular(path string, max int64) ([]byte, error) {
-	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
-	if err != nil {
-		return nil, err
-	}
-	f := os.NewFile(uintptr(fd), path)
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("expected a regular file: %s", path)
-	}
-	return readLimited(f, max)
 }
 
 func publishFiles(dir string, files map[string][]byte, receipt string) error {
@@ -417,9 +409,12 @@ func (c cli) installation(action string, args []string) error {
 			"settings.json": object{"defaultProvider": "kizuna", "defaultModel": s.Models[s.Roles["coordinator"]].Tag}}
 		files, err = jsonFiles(preview)
 	case "opencode":
-		preview = openCodeConfig(endpoint, s)
+		preview, err = openCodeConfig(endpoint, s)
+		if err != nil {
+			return err
+		}
 		if policy != "" {
-			if err := configureMCP(preview, *dir, policy); err != nil {
+			if err := mcp.ConfigureOpenCode(preview, *dir, policy, avalancheAgents); err != nil {
 				return err
 			}
 		}
@@ -559,11 +554,13 @@ func (c cli) session(client string, args []string) (int, error) {
 		}
 		command = append(command, "--agent-dir", dir, "--offline", "--no-session", "--provider", "kizuna", "--model", coordinator)
 	case "opencode":
-		data := openCodeConfig(base, s)
+		data, err := openCodeConfig(base, s)
+		if err != nil {
+			return 0, err
+		}
 		if g.token != "" {
 			obj(obj(obj(data["provider"])["kizuna"])["options"])["apiKey"] = g.token
 		}
-		data["default_agent"] = "coordinator"
 		raw, err := jsonBytes(data)
 		if err != nil {
 			return 0, err
@@ -573,9 +570,22 @@ func (c cli) session(client string, args []string) (int, error) {
 			return 0, err
 		}
 		maps.DeleteFunc(env, func(key, _ string) bool { return strings.HasPrefix(key, "OPENCODE_") })
-		for _, name := range []string{"CONFIG", "DATA", "CACHE", "STATE"} {
+		dataHome := env["XDG_DATA_HOME"]
+		if !filepath.IsAbs(dataHome) {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return 0, err
+			}
+			dataHome = filepath.Join(home, ".local", "share")
+		}
+		dataHome = filepath.Join(dataHome, "kizuna", "opencode")
+		if err := os.MkdirAll(dataHome, 0700); err != nil {
+			return 0, err
+		}
+		for _, name := range []string{"CONFIG", "CACHE", "STATE"} {
 			env["XDG_"+name+"_HOME"] = filepath.Join(dir, strings.ToLower(name))
 		}
+		env["XDG_DATA_HOME"] = dataHome
 		env["OPENCODE_CONFIG"] = path
 		for _, name := range []string{"PROJECT_CONFIG", "MODELS_FETCH", "AUTOUPDATE", "CLAUDE_CODE"} {
 			env["OPENCODE_DISABLE_"+name] = "true"
@@ -754,3 +764,7 @@ func (c cli) claudeRun(args []string) (int, error) {
 	command = append(command, "--no-session-persistence", "--max-turns", "10", "-p", *prompt)
 	return c.runClient(command, env, *workspace)
 }
+
+func privateDirectory(dir string) error                  { return commonfiles.PrivateDirectory(dir) }
+func readRegular(path string, max int64) ([]byte, error) { return commonfiles.ReadRegular(path, max) }
+func digest(raw []byte) string                           { return commonfiles.Digest(raw) }

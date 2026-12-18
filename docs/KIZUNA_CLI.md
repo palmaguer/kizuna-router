@@ -138,7 +138,7 @@ kizuna pi
 
 Each launcher opens a loopback gateway on a free port, generates temporary client settings from the configured models and roles, and selects the coordinator. Managed switching can replace a resident heavy model while keeping the coordinator loaded. Exiting the client closes the gateway and removes the generated settings. Pass `--config-file PATH` to use a different runtime profile.
 
-- **OpenCode** uses the configured roles as agents and starts with the coordinator.
+- **OpenCode** starts with Barret and maps the five [Avalanche profiles](OPENCODE_ADAPTER.md) to the configured roles.
 - **Codex** uses a local Responses bridge and starts in read-only mode with `--no-daemon`. Use a Codex CLI that supports that flag and includes `gpt-5.5` in its `debug models --bundled` catalog. [Codex developer commands](https://learn.chatgpt.com/docs/developer-commands?surface=cli)
 - **Claude Code** uses a local Anthropic bridge with prompt caching disabled. It requires macOS `sandbox-exec` to restrict network access to the bridge. The temporary client home triggers Claude's setup and workspace trust prompts. Claude Code 2.1.345 accepted 32,768 tokens in a smoke test and rejected 4,096 and 8,192. For models that support 32,768 tokens, set that context when creating the runtime profile with `kizuna connect --legacy --interactive --context 32768`. [Claude Code adapter](CLAUDE_ADAPTER.md)
 - **Pi** offers the configured models in `/model`. [Pi examples](../examples/pi/README.md)

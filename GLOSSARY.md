@@ -20,3 +20,6 @@ The primary agent that owns the conversation with the user, delegates work to sp
 
 **Work package**:
 A unit of work delegated by the **Coordinator** to one specialist, with a defined scope and expected outcome.
+
+**Implementation plan**:
+The durable record of an implementation request's tasks, their progress, and the information needed to resume unfinished work.
