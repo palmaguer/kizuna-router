@@ -16,7 +16,7 @@ Deliver a local-first agent team with configurable model endpoints, model discov
 ## Phase 0 — Baseline and contracts
 
 - Inventory existing code, roles, clients and configuration without exposing credentials. Record versions and baseline tests.
-- Design canonical role/provider configuration, strict endpoints, model identity/context, optional small/light coordinator, and managed/unmanaged runtime capabilities. Choose TOML only if the Python version supports an available parser; no undocumented package installation.
+- Design canonical role/provider configuration, strict endpoints, model identity/context, optional small/light coordinator, and managed/unmanaged runtime capabilities. Use the canonical JSON format shared by the CLI and the gateway.
 - Define tests for safety, discovery, routing, backward compatibility, and an isolated client fixture. Establish permission/rollback strategy and no implicit edits to `AGENTS.md`, `CLAUDE.md`, or global client settings.
 
 Gate: existing suite green; design and test setup documented.

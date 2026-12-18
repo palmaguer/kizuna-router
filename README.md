@@ -2,26 +2,28 @@
 
 ## Install
 
-Install the CLI from the checkout.
+Build or install the CLI with Go 1.22 or later.
 
 ```sh
-uv tool install .
+go install ./cmd/kizuna
 kizuna --help
 ```
 
-`pyproject.toml` registers one executable, `kizuna`. It works from any directory with the uv tool bin directory on your `PATH`. Use `uv tool install --reinstall .` to update a checkout-based installation.
+The binary installs to `GOBIN`, or to `$(go env GOPATH)/bin` if `GOBIN` is unset. Put that directory on your `PATH`. For the checkout launchers, run `go build -o build/kizuna ./cmd/kizuna` and use `./kizuna`.
 
 ## Configure
 
-Run `kizuna connect --interactive` and select Ollama or LM Studio. Use `--provider lmstudio` or `--provider ollama` to skip that prompt. Setup discovers installed models and asks you to assign them to roles and select a fallback. Kizuna creates `~/.config/kizuna/runtime.json`, or `$XDG_CONFIG_HOME/kizuna/runtime.json` if `XDG_CONFIG_HOME` is set to an absolute path. Use `--config` with an absolute path to create a separate configuration. See the [Kizuna CLI guide](docs/KIZUNA_CLI.md#configure).
+To register multiple local and cloud connections, run `kizuna connect --interactive` and follow [registered routing setup](docs/KIZUNA_CLI.md#register-connections-and-configure-ordered-routes).
+
+For a single-provider runtime with legacy managed switching, run `kizuna connect --legacy --interactive` and select Ollama or LM Studio. Use `--provider lmstudio` or `--provider ollama` to skip that prompt. Setup discovers installed models and asks you to assign them to roles and select a fallback. Kizuna creates `~/.config/kizuna/runtime.json`, or `$XDG_CONFIG_HOME/kizuna/runtime.json` if `XDG_CONFIG_HOME` is set to an absolute path. Use `--config` with an absolute path to create a separate configuration. See the [Kizuna CLI guide](docs/KIZUNA_CLI.md#configure).
 
 From your project, run `kizuna opencode`, `kizuna codex`, `kizuna claude`, or `kizuna pi`. Kizuna starts a gateway on localhost and launches the installed client with your configured coordinator. Exiting the client closes the gateway. All four clients also support persistent setup through `kizuna install` and `kizuna uninstall`. [Session and installation commands](docs/KIZUNA_CLI.md#agent-sessions)
 
-The local role workflow below uses managed residency through Ollama or LM Studio. Experimental manual inference for generic OpenAI- and Anthropic-compatible endpoints is available through `python -m kizuna.inference.manual --help` with `--accept-manual-residency`. [Implementation scope](docs/IMPLEMENTATION_PLAN.md)
+The local role workflow below uses managed residency through Ollama or LM Studio. Experimental manual inference for generic OpenAI- and Anthropic-compatible endpoints is available through `kizuna manual --help` with `--accept-manual-residency`. [Implementation scope](docs/IMPLEMENTATION_PLAN.md)
 >
 > `kizuna config show` displays the configured runtime assignments, and `kizuna config set-role --role ROLE --profile PROFILE --dry-run` previews a role reassignment. Remove `--dry-run` to write it; `--interactive` is also available. Stop other configuration editors first: the change-detection check is not atomic with the final replace, and ACLs or extended attributes are not preserved. The current runtime and OpenCode adapter must be restarted or regenerated to pick up changes; changing the file does not switch loaded models.
 
-The CLI requires macOS, Python 3.9+, and one local endpoint per runtime configuration. Use Ollama or LM Studio 0.4.0 or newer. Install models in the backend before connecting Kizuna.
+Kizuna builds for macOS and Linux on Intel and ARM64. Windows requires a port of the runtime file locks and QA process management. The Claude Code launcher and sandboxed MCP QA use macOS `sandbox-exec`. Legacy managed switching uses one local endpoint. Use Ollama or LM Studio 0.4.0 or newer. Install models in the backend before connecting Kizuna.
 
 ## Roles and models
 
@@ -32,7 +34,7 @@ Use `--config-file` with `kizuna gateway`, `kizuna status`, or the other runtime
 ## Quick start
 
 ```sh
-kizuna connect --interactive
+kizuna connect --legacy --interactive
 kizuna status
 kizuna switch architect
 printf '%s\n' 'I authorize the architecture phase. Design an in-memory store. Criterion: a missing key returns None.' | \
@@ -46,7 +48,7 @@ Once external requests using the active heavy model finish, switch to developmen
 
 ```sh
 kizuna switch developer --allow-unload
-kizuna run developer --input /ruta/fase.md --context /ruta/codigo.py
+kizuna run developer --input /ruta/fase.md --context /ruta/codigo.go
 ```
 
 You can also combine preparation and execution: `kizuna run developer --prepare --allow-unload --input /ruta/fase.md`. The lock is held for both operations and throughout inference. If the models are already prepared and you want light and heavy calls to overlap, use `run` without `--prepare`; the client permits overlap, but the backend decides how to schedule execution.
@@ -70,18 +72,14 @@ The `developer` and `docs` roles return proposed diffs. This CLI does not automa
 
 | Path | Responsibility |
 | --- | --- |
-| `src/kizuna/cli/` | Configuration and operator commands |
-| `src/kizuna/config/` | User runtime configuration and configuration commands |
-| `src/kizuna/runtime/` | Backend contract, model residency, switching policy, and locks |
-| `src/kizuna/backends/` | Ollama and LM Studio inventory, model management, and inference |
-| `src/kizuna/gateway/` | Chat Completions gateway and Responses and Anthropic bridges |
-| `src/kizuna/inference/` | Manual inference through compatible providers |
-| `src/kizuna/integrations/` | OpenCode, Codex, Claude Code, Pi, and MCP |
-| `src/kizuna/workflows/` | Operator-approved QA and documentation workflows |
-| `src/kizuna/roles/` | Role prompts included in the installed package |
-| `docs/`, `examples/`, `tests/` | Guides, example configurations, and verification |
+| `cmd/kizuna/` | Go executable |
+| `internal/kizuna/` | CLI, model management, HTTP bridges, client integrations, and operator workflows |
+| `internal/kizuna/roles/` | Role prompts embedded in the executable |
+| `docs/`, `examples/`, `tests/fixtures/` | Guides and shared test data |
 
-Existing checkout launchers such as `./agentctl`, `./model-switch`, and `python3 ./kizuna_gateway.py` remain available. See the [CLI migration table](docs/KIZUNA_CLI.md#runtime-commands) for equivalent commands. Existing OpenCode MCP launcher paths remain available, and new OpenCode configurations use the Python interpreter that installed Kizuna.
+The Go CLI reads existing runtime JSON and uses the existing lock and pending-marker directory. It can read receipts written by the previous installers. An installed OpenCode MCP configuration stores the absolute executable used at installation. Reinstall that integration with the Go CLI to update its command.
+
+The checkout launchers `./kizuna`, `./agentctl`, and `./model-switch` call `build/kizuna`. The application and its test suite use Go.
 
 ## Switching and recovery rules
 
@@ -92,15 +90,11 @@ Existing checkout launchers such as `./agentctl`, `./model-switch`, and `python3
 
 ## Tests
 
-Install the package in a development environment before running the tests.
+Run the Go tests from the checkout.
 
 ```sh
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install .
-python -m unittest discover -s tests -v
+go test ./...
+go test -race ./...
 ```
 
-The automated tests do not download weights. They check unload/load ordering, locking, rejection of unapproved routes, model identity, recovery, and QA exit codes. To check your installation with the real runtime, follow the quick start and check the tags/digests and both contexts in `kizuna status`.
-
-Verified on Yama with Ollama 0.40.21: 24 unit tests passed; real dispatch from the 9B to the Qwen4 262K architect; switching from Qwen4 to Qwen3.6 while keeping the 9B resident; QA execution and documentation proposals. Identity and context were checked, not sustained-load performance. That run used the models configured on Yama.
+The tests use local fake servers and cover model transitions, pending markers, both managed backends, fallback through both bridges, installed-file ownership, and QA results. They require loopback sockets and do not download model weights. To verify a real runtime, follow the quick start and check the reported model identities and contexts with `kizuna status`.
